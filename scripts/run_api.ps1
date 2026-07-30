@@ -4,7 +4,7 @@
 
 .DESCRIPTION
     Host and port come from .env / config/settings.json, so this script takes no
-    networking arguments — change the config, not the command line.
+    networking arguments - change the config, not the command line.
 
 .EXAMPLE
     .\scripts\run_api.ps1
@@ -28,7 +28,7 @@ if (-not (Test-Path $venvPython)) {
 }
 
 if (-not (Test-Path (Join-Path $ProjectRoot ".env"))) {
-    Write-Host "No .env found — falling back to config\settings.json defaults." -ForegroundColor Yellow
+    Write-Host "No .env found - falling back to config\settings.json defaults." -ForegroundColor Yellow
 }
 
 # Read host/port back out of the settings layer so the banner cannot drift from

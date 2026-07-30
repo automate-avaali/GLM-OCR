@@ -88,7 +88,7 @@ if ($LASTEXITCODE -ne 0) { throw "dependency install failed" }
 $envFile = Join-Path $ProjectRoot ".env"
 if (-not (Test-Path $envFile)) {
     Copy-Item (Join-Path $ProjectRoot ".env.example") $envFile
-    Write-Host "`nCreated .env from .env.example — edit GLMOCR_MODEL_PATH before starting." -ForegroundColor Yellow
+    Write-Host "`nCreated .env from .env.example - edit GLMOCR_MODEL_PATH before starting." -ForegroundColor Yellow
 } else {
     Write-Host "`n.env already exists; leaving it untouched." -ForegroundColor DarkGray
 }
