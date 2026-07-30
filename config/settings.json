@@ -1,0 +1,29 @@
+{
+  "app_name": "GLM-OCR Service",
+  "app_version": "1.0.0",
+  "environment": "production",
+
+  "host": "0.0.0.0",
+  "port": 8081,
+
+  "model_path": "zai-org/GLM-OCR",
+  "model_revision": "main",
+  "torch_dtype": "float32",
+  "torch_num_threads": 0,
+  "preload_model": true,
+
+  "max_new_tokens": 4096,
+  "max_concurrency": 1,
+  "inference_timeout_seconds": 900,
+
+  "max_upload_mb": 25,
+  "max_image_side": 3072,
+  "max_pdf_pages": 50,
+  "pdf_render_dpi": 200,
+
+  "save_uploads": false,
+  "save_outputs": false,
+
+  "log_level": "INFO",
+  "log_json": false
+}

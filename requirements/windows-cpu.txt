@@ -1,0 +1,17 @@
+-r base.txt
+
+# PyTorch, CPU build.
+#
+# On Windows the default PyPI wheel is already CPU-only — the CUDA builds live
+# on a separate index — so no index override is needed here. Keeping the plain
+# PyPI requirement also means `pip install -r` behaves normally for every other
+# package in base.txt.
+#
+# If you ever run this on Linux, PyPI's torch bundles CUDA (~2.5 GB of unused
+# libraries). Install torch there with the CPU index instead:
+#     pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
+torch>=2.6,<3
+
+# transformers' fast image processors delegate to torchvision. Unpinned so pip
+# resolves the build that matches the torch version it selected above.
+torchvision

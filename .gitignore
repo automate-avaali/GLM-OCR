@@ -1,0 +1,44 @@
+# --- Python ----------------------------------------------------------------
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# --- Virtual environments --------------------------------------------------
+venv/
+.venv/
+env/
+
+# --- Secrets and machine-specific config -----------------------------------
+# .env.example is committed; .env never is.
+.env
+.env.*
+!.env.example
+
+# --- Model weights ---------------------------------------------------------
+# Weights are downloaded per machine, never committed. A stray *.safetensors in
+# the repo is the fastest way to make it unclonable.
+*.safetensors
+*.bin
+*.gguf
+*.onnx
+*.pt
+*.pth
+models/
+data/hf-cache/
+
+# --- Runtime artefacts -----------------------------------------------------
+data/uploads/*
+data/outputs/*
+data/temp/*
+logs/*
+!**/.gitkeep
+
+# --- Editors and OS --------------------------------------------------------
+.vscode/
+.idea/
+Thumbs.db
+desktop.ini
+*.swp

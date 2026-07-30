@@ -1,0 +1,29 @@
+# Tooling configuration only — the service is run from source, not installed as
+# a package, so there is deliberately no [build-system] section.
+
+[tool.pytest.ini_options]
+minversion = "8.0"
+testpaths = ["tests"]
+# Makes `app` importable without installing the project or setting PYTHONPATH.
+pythonpath = ["."]
+addopts = "-q --strict-markers"
+asyncio_mode = "auto"
+filterwarnings = [
+    "error::DeprecationWarning:app.*",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+exclude = ["venv", "data", "logs"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B", "C4", "SIM", "ANN"]
+ignore = [
+    "ANN401",  # Any is the honest annotation for transformers objects
+    "B008",    # FastAPI's Depends()/File() defaults are the documented idiom
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["ANN", "S101"]
+"scripts/*" = ["E402"]  # sys.path insert must precede app imports
