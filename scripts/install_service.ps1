@@ -76,13 +76,30 @@ Write-Host "Registering service '$ServiceName'..." -ForegroundColor Cyan
 if ($OpenFirewall) {
     $port = & $venvPython -c "from app.core.config import get_settings; print(get_settings().port)"
     $ruleName = "GLM-OCR API ($port)"
-    if (-not (Get-NetFirewallRule -DisplayName $ruleName -ErrorAction SilentlyContinue)) {
-        New-NetFirewallRule -DisplayName $ruleName -Direction Inbound -Protocol TCP `
-            -LocalPort $port -Action Allow -Profile Domain, Private | Out-Null
-        Write-Host "Opened TCP $port for Domain and Private profiles." -ForegroundColor Green
+
+    # -Profile Any, not Domain/Private. A cloud VM is not domain-joined, so
+    # Windows classifies its network as Public - a Domain/Private-only rule is
+    # created successfully and then never applies, which drops packets silently
+    # and looks exactly like a missing cloud firewall rule. On a cloud host the
+    # real perimeter is the security group anyway.
+    $existing = Get-NetFirewallRule -DisplayName $ruleName -ErrorAction SilentlyContinue
+    if ($existing) {
+        # Re-assert the profile: an earlier run may have created it wrongly.
+        $existing | Set-NetFirewallRule -Profile Any -Enabled True
+        Write-Host "Updated the existing firewall rule to all profiles." -ForegroundColor Green
     } else {
-        Write-Host "Firewall rule '$ruleName' already exists." -ForegroundColor DarkGray
+        New-NetFirewallRule -DisplayName $ruleName -Direction Inbound -Protocol TCP `
+            -LocalPort $port -Action Allow -Profile Any | Out-Null
+        Write-Host "Opened TCP $port on all firewall profiles." -ForegroundColor Green
     }
+
+    # Print the active profile: if this says Public, a Domain/Private rule
+    # would have been the silent failure described above.
+    Get-NetConnectionProfile | ForEach-Object {
+        Write-Host ("  interface '" + $_.InterfaceAlias + "' is category " + $_.NetworkCategory) -ForegroundColor DarkGray
+    }
+    Get-NetFirewallRule -DisplayName $ruleName |
+        Select-Object DisplayName, Enabled, Direction, Action, Profile | Format-List
 }
 
 Write-Host "`nStarting $ServiceName..." -ForegroundColor Cyan
