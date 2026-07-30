@@ -1,0 +1,1033 @@
+===============================================================================
+ GLM-OCR SERVICE - API GUIDE FOR DEVELOPERS
+===============================================================================
+ Base URL   : http://3.6.87.90:8081
+ Interactive: http://3.6.87.90:8081/docs      (try every endpoint in a browser)
+ Schema     : http://3.6.87.90:8081/openapi.json
+ Version    : 1.0.0
+ Updated    : 30 July 2026
+===============================================================================
+
+CONTENTS
+  1.  READ THIS FIRST - three things that will bite you
+  2.  AUTHENTICATION
+  3.  ENDPOINT SUMMARY
+  4.  GET  /health
+  5.  GET  /health/ready
+  6.  GET  /v1/info
+  7.  POST /v1/ocr                 (image or PDF, multipart)
+  8.  POST /v1/ocr/base64          (image, JSON)
+  9.  POST /v1/extract             (structured fields, multipart)
+  10. POST /v1/extract/base64      (structured fields, JSON)
+  11. TASKS - which one to use
+  12. RESPONSE HEADERS
+  13. ERROR RESPONSES - every status code you can get
+  14. LIMITS
+  15. CODE EXAMPLES - Python, PowerShell, curl, C#, Java
+  16. TEST CHECKLIST - positive and negative cases
+  17. TROUBLESHOOTING
+  18. FAQ
+
+
+===============================================================================
+ 1. READ THIS FIRST - three things that will bite you
+===============================================================================
+
+  (a) SET LONG TIMEOUTS. This service runs on CPU, not GPU. A single page
+      takes roughly 25 seconds and a dense page can take several minutes.
+      Use a 900-second timeout. A default 30-second HTTP client timeout WILL
+      fail on almost every real request.
+
+  (b) REQUESTS QUEUE, THEY DO NOT RUN IN PARALLEL. The server processes one
+      document at a time (max_concurrency = 1) because a single inference
+      already uses all 8 CPU cores. If you fire 10 requests at once, the
+      tenth waits for the other nine. Do not build a parallel fan-out
+      against this service - you will only make every request slower.
+
+  (c) ALWAYS CHECK THE "truncated" FIELD. If it is true, the model hit the
+      token limit and your text is INCOMPLETE. Retry with a higher
+      max_new_tokens. Ignoring this flag means silently losing content.
+
+
+===============================================================================
+ 2. AUTHENTICATION
+===============================================================================
+
+  All /v1/ocr* and /v1/extract* endpoints require a header:
+
+      X-API-Key: <your-key>
+
+  Get the key from your administrator. Do not commit it to source control.
+
+  OPEN (no key needed):     GET /health
+                            GET /health/ready
+                            GET /v1/info
+                            GET /docs
+                            GET /openapi.json
+
+  PROTECTED (key needed):   POST /v1/ocr
+                            POST /v1/ocr/base64
+                            POST /v1/extract
+                            POST /v1/extract/base64
+
+  Health endpoints are deliberately open so monitoring tools can poll them
+  without holding a credential.
+
+  Missing key  -> 401
+  Wrong key    -> 403
+
+  Using the /docs page: click the "Authorize" button at the top right, paste
+  the key, click Authorize, then Close. Every "Try it out" call will now
+  include the header.
+
+  NOTE ON TRANSPORT: this service is currently HTTP, not HTTPS. Your key and
+  your documents are not encrypted in transit. Treat the key as low-trust and
+  avoid sending genuinely confidential documents until TLS is in place.
+
+
+===============================================================================
+ 3. ENDPOINT SUMMARY
+===============================================================================
+
+  METHOD  PATH                     BODY TYPE            PURPOSE
+  ------  -----------------------  -------------------  --------------------
+  GET     /health                  -                    Is the process up
+  GET     /health/ready            -                    Are weights loaded
+  GET     /v1/info                 -                    Config and limits
+  POST    /v1/ocr                  multipart/form-data  OCR image or PDF
+  POST    /v1/ocr/base64           application/json     OCR base64 image
+  POST    /v1/extract              multipart/form-data  Fields -> JSON
+  POST    /v1/extract/base64       application/json     Fields -> JSON
+
+  Use the multipart endpoints when you have a file. Use the base64 endpoints
+  when your caller cannot post files (some integration platforms, iPaaS
+  tools, or database-triggered jobs).
+
+
+===============================================================================
+ 4. GET /health
+===============================================================================
+
+  Liveness check. Answers immediately, even before the model has loaded.
+  Use this to confirm the process is alive.
+
+  REQUEST
+      GET http://3.6.87.90:8081/health
+
+  RESPONSE 200
+      {
+        "status": "ok",
+        "service": "GLM-OCR Service",
+        "version": "1.0.0",
+        "environment": "production"
+      }
+
+  This returning 200 does NOT mean the service can do OCR yet. For that,
+  use /health/ready.
+
+
+===============================================================================
+ 5. GET /health/ready
+===============================================================================
+
+  Readiness check. Returns 503 until the 2.5 GB of model weights are loaded
+  into memory, then 200. After a service restart this takes roughly 30-60
+  seconds. Use it in load balancers and deployment scripts.
+
+  REQUEST
+      GET http://3.6.87.90:8081/health/ready
+
+  RESPONSE 200 - ready to serve
+      {
+        "ready": true,
+        "model_loaded": true,
+        "detail": null
+      }
+
+  RESPONSE 503 - still loading, or the load failed
+      {
+        "ready": false,
+        "model_loaded": false,
+        "detail": "Model is not loaded yet."
+      }
+
+  If "detail" contains an exception message rather than "Model is not loaded
+  yet", the load FAILED and will not recover on its own. Report it to your
+  administrator with the exact text.
+
+
+===============================================================================
+ 6. GET /v1/info
+===============================================================================
+
+  Reports the running configuration, the resolved model details and the
+  current limits. Useful for confirming which model version you are talking
+  to, and for reading the limits programmatically instead of hardcoding them.
+
+  REQUEST
+      GET http://3.6.87.90:8081/v1/info
+
+  RESPONSE 200
+      {
+        "service": "GLM-OCR Service",
+        "version": "1.0.0",
+        "environment": "production",
+        "auth_enabled": true,
+        "supported_tasks": ["text", "formula", "table", "extract"],
+        "limits": {
+          "max_upload_mb": 25,
+          "max_image_side": 3072,
+          "max_pdf_pages": 50,
+          "pdf_render_dpi": 200,
+          "max_new_tokens": 4096,
+          "max_concurrency": 1,
+          "inference_timeout_seconds": 900
+        },
+        "model": {
+          "loaded": true,
+          "configured_model_path": "D:/AI/Models/GLM-OCR",
+          "model_is_local": true,
+          "configured_dtype": "float32",
+          "configured_threads": 8,
+          "cpu_count": 8,
+          "load_error": null,
+          "source": "D:\\AI\\Models\\GLM-OCR",
+          "model_class": "GlmOcrForConditionalGeneration",
+          "dtype": "float32",
+          "device": "cpu",
+          "torch_threads": 8,
+          "parameters": 1107400000,
+          "parameters_millions": 1107.4,
+          "load_seconds": 42.1,
+          "transformers_version": "5.14.1",
+          "torch_version": "2.13.0+cpu",
+          "loaded_at": 1785410347.0
+        }
+      }
+
+  "auth_enabled" tells you whether the X-API-Key header is required.
+
+  NOTE: the "model" object is SHORTER when the weights are not yet loaded.
+  These seven keys are always present:
+
+      loaded, configured_model_path, model_is_local, configured_dtype,
+      configured_threads, cpu_count, load_error
+
+  The other eleven (source, model_class, dtype, device, torch_threads,
+  parameters, parameters_millions, load_seconds, transformers_version,
+  torch_version, loaded_at) appear only once "loaded" is true. Check
+  "loaded" before reading them, or your code will KeyError during startup.
+
+  If "load_error" is non-null, the model failed to load and the service will
+  not serve OCR requests until it is fixed. Report the text to your
+  administrator.
+
+  This endpoint does NOT require an API key, so it is safe to use as a
+  discovery/monitoring call.
+
+
+===============================================================================
+ 7. POST /v1/ocr        (the main endpoint)
+===============================================================================
+
+  Reads an image or a PDF and returns the text. PDFs are converted to page
+  images on the server and each page is processed in turn.
+
+  CONTENT TYPE
+      multipart/form-data
+
+  HEADERS
+      X-API-Key: <your-key>          required
+
+  FORM FIELDS
+      file             REQUIRED   The image or PDF.
+      task             optional   "text" (default) | "formula" | "table"
+      pages            optional   PDF page selection, e.g. "1,3,5-7".
+                                  Ignored for images. Omit for all pages.
+      max_new_tokens   optional   Output token cap for this request.
+                                  Defaults to 4096. Raise it for dense
+                                  pages, lower it for receipts to save time.
+      prompt           optional   Replaces the task prompt entirely.
+                                  Advanced use - see section 11.
+
+  ACCEPTED FILE TYPES
+      Images : .png .jpg .jpeg .webp .bmp .tif .tiff
+      PDF    : .pdf
+      Detected from both the content-type and the filename extension.
+
+  RESPONSE 200
+      {
+        "request_id": "9f2c1a7b4e05",
+        "filename": "invoice.pdf",
+        "task": "text",
+        "prompt": "Text Recognition:",
+        "page_count": 2,
+        "text": "PAGE ONE TEXT...\n\f\nPAGE TWO TEXT...",
+        "pages": [
+          {
+            "page": 1,
+            "text": "PAGE ONE TEXT...",
+            "prompt_tokens": 804,
+            "completion_tokens": 512,
+            "seconds": 26.4,
+            "truncated": false,
+            "width": 1654,
+            "height": 2339
+          },
+          {
+            "page": 2,
+            "text": "PAGE TWO TEXT...",
+            "prompt_tokens": 804,
+            "completion_tokens": 318,
+            "seconds": 19.1,
+            "truncated": false,
+            "width": 1654,
+            "height": 2339
+          }
+        ],
+        "total_seconds": 45.5,
+        "truncated": false
+      }
+
+  FIELD MEANINGS
+      request_id         Trace id. Also in the X-Request-ID header. Quote
+                         this when reporting a problem - it appears in the
+                         server log.
+      filename           What you uploaded. null for base64 endpoints.
+      task               The task you asked for.
+      prompt             The exact prompt string sent to the model.
+      page_count         Number of pages processed.
+      text               All pages joined. SEPARATOR IS "\n\f\n" - a form
+                         feed (0x0C) with a newline either side. Form feed
+                         never appears in OCR output, so you can split on it
+                         losslessly. For a single image this is just the text.
+      pages[]            Per-page detail. Always present, one entry even for
+                         a single image.
+      pages[].page       1-based page number as printed on the document. If
+                         you asked for pages "3,7" you get 3 and 7 here, not
+                         1 and 2.
+      pages[].seconds    Wall-clock inference time for that page.
+      pages[].truncated  true means THIS page was cut off.
+      total_seconds      Sum of per-page times.
+      truncated          true if ANY page was truncated. Check this one.
+
+  PAGE SELECTION SYNTAX (the "pages" field)
+      omitted or ""   all pages
+      "3"             page 3 only
+      "1,3"           pages 1 and 3
+      "2-4"           pages 2, 3, 4
+      "1,3-5"         pages 1, 3, 4, 5
+      "5,1"           pages 5 then 1 - your order is preserved
+      "1,1,2"         duplicates collapse to 1, 2
+
+      Whitespace is ignored: " 1 , 3 - 4 " works.
+      Out-of-range or unparseable selections return 400 rather than being
+      silently ignored, so a typo does not look like a successful result.
+
+
+===============================================================================
+ 8. POST /v1/ocr/base64
+===============================================================================
+
+  Same as /v1/ocr but for a single image supplied inline as base64. Does not
+  accept PDFs.
+
+  CONTENT TYPE
+      application/json
+
+  HEADERS
+      X-API-Key: <your-key>
+      Content-Type: application/json
+
+  BODY
+      {
+        "image": "iVBORw0KGgoAAAANSUhEUg...",
+        "task": "text",
+        "max_new_tokens": 2048,
+        "prompt": null
+      }
+
+      image            REQUIRED  Base64-encoded image bytes. A data URI
+                                 prefix is accepted and stripped for you:
+                                 "data:image/png;base64,iVBORw0KG..."
+      task             optional  "text" | "formula" | "table". Default "text".
+      max_new_tokens   optional  16 to 32768. Default 4096.
+      prompt           optional  Overrides the task prompt.
+
+  RESPONSE 200
+      Identical shape to /v1/ocr, with "filename": null and
+      "page_count": 1.
+
+  SIZE WARNING
+      Base64 inflates payloads by about 33 percent. A 20 MB image becomes
+      roughly 27 MB of JSON and will exceed the 25 MB limit. For anything
+      large, use the multipart endpoint.
+
+
+===============================================================================
+ 9. POST /v1/extract        (structured data - most useful for invoices)
+===============================================================================
+
+  You supply a JSON skeleton naming the fields you want. The model fills it
+  in from the document image. This is usually more useful than raw OCR for
+  automated workflows, because you get typed keys instead of a wall of text.
+
+  CONTENT TYPE
+      multipart/form-data
+
+  HEADERS
+      X-API-Key: <your-key>
+
+  FORM FIELDS
+      file             REQUIRED  Image of the document. PDFs are REJECTED
+                                 with 400 - convert the page first via
+                                 /v1/ocr, or send an image of the page.
+      schema           REQUIRED  A JSON object as a string. Keys are the
+                                 fields you want; use empty strings as
+                                 placeholder values. Nesting is supported.
+      instruction      optional  Overrides the default instruction sent with
+                                 the schema. The default is the Chinese
+                                 instruction from the model card, which is
+                                 what the model was tuned on. Only override
+                                 this if you have tested that it works
+                                 better for your documents.
+      max_new_tokens   optional  Default 4096.
+
+  EXAMPLE SCHEMA
+      {
+        "invoice_no": "",
+        "invoice_date": "",
+        "po_number": "",
+        "vendor": {
+          "name": "",
+          "gstin": "",
+          "address": ""
+        },
+        "line_items": [],
+        "subtotal": "",
+        "tax": "",
+        "total": ""
+      }
+
+  RESPONSE 200 - parsed successfully
+      {
+        "request_id": "3b7e9c1d5a20",
+        "filename": "invoice.png",
+        "data": {
+          "invoice_no": "INV-2026-0042",
+          "invoice_date": "30-07-2026",
+          "po_number": "PO-8891",
+          "vendor": {
+            "name": "Avaali Solutions",
+            "gstin": "29AABCU9603R1ZM",
+            "address": "Bengaluru, Karnataka"
+          },
+          "line_items": ["Annual licence", "Onboarding"],
+          "subtotal": "155000.00",
+          "tax": "27900.00",
+          "total": "182900.00"
+        },
+        "raw_text": "{ \"invoice_no\": \"INV-2026-0042\", ... }",
+        "parse_error": null,
+        "prompt_tokens": 861,
+        "completion_tokens": 142,
+        "seconds": 38.7,
+        "truncated": false
+      }
+
+  RESPONSE 200 - OCR worked but the output was not valid JSON
+      {
+        "request_id": "3b7e9c1d5a20",
+        "filename": "invoice.png",
+        "data": null,
+        "raw_text": "The invoice number appears to be INV-2026-0042...",
+        "parse_error": "No JSON object found in the model output.",
+        "prompt_tokens": 861,
+        "completion_tokens": 96,
+        "seconds": 31.2,
+        "truncated": false
+      }
+
+  IMPORTANT: A JSON parse failure is a 200, NOT an error status. The OCR
+  itself succeeded, so "raw_text" is always populated and you can still use
+  it. YOUR CODE MUST HANDLE "data": null.
+
+      if result["data"] is None:
+          # fall back to raw_text, log parse_error, flag for review
+      else:
+          # use the structured fields
+
+  The parser is tolerant: it strips ```json fences and finds a JSON object
+  embedded in surrounding prose. "parse_error" tells you why it gave up.
+
+  TIPS THAT IMPROVE ACCURACY
+      - Ask for fewer fields per call. A 30-field schema performs worse than
+        three calls with 10 fields each.
+      - Use descriptive key names. "invoice_date" beats "dt".
+      - Keep placeholder values as empty strings, not null or example data -
+        example values encourage the model to copy them.
+      - Always validate what comes back. The model can hallucinate a
+        plausible value for a field that is not on the document.
+
+
+===============================================================================
+ 10. POST /v1/extract/base64
+===============================================================================
+
+  CONTENT TYPE
+      application/json
+
+  BODY
+      {
+        "image": "iVBORw0KGgoAAAANSUhEUg...",
+        "schema": {
+          "invoice_no": "",
+          "total": ""
+        },
+        "instruction": null,
+        "max_new_tokens": 2048
+      }
+
+      Note that here "schema" is a real JSON OBJECT, not a string. On the
+      multipart endpoint it must be a string because form fields are text.
+
+  RESPONSE 200
+      Same shape as /v1/extract, with "filename": null.
+
+
+===============================================================================
+ 11. TASKS - which one to use
+===============================================================================
+
+  task        PROMPT SENT           USE FOR                 OUTPUT
+  ----------  --------------------  ----------------------  ----------------
+  text        Text Recognition:     Whole pages, letters,   Text / markdown
+                                    reports, general docs
+  formula     Formula Recognition:  Mathematical equations  LaTeX
+  table       Table Recognition:    Tabular data            Structured
+                                                            table markup
+  (extract)   your schema           Named field capture     JSON
+
+  Choose deliberately. Running "table" on a page that is mostly prose wastes
+  tokens and time; running "text" on a dense table gives you a flattened
+  mess. If a page has both, two calls with different tasks often beats one.
+
+  THE "prompt" OVERRIDE
+      Passing "prompt" replaces the task prompt entirely. The three strings
+      above are the exact ones the model was trained on, so a custom prompt
+      will usually perform WORSE. Use it only for genuine experiments, and
+      compare against the standard task before adopting it.
+
+      Example that sometimes helps on a busy page:
+          prompt=Read only the table in the lower half of the page:
+
+
+===============================================================================
+ 12. RESPONSE HEADERS
+===============================================================================
+
+  Every response carries:
+
+      X-Request-ID        Same value as "request_id" in the body. Appears in
+                          the server log against every line for that
+                          request. QUOTE THIS when reporting problems.
+      X-Process-Time-Ms   Total server-side handling time in milliseconds,
+                          including time spent queued behind other requests.
+
+  You may also SEND X-Request-ID on a request and the server will use your
+  value instead of generating one. Useful for correlating with your own logs.
+
+
+===============================================================================
+ 13. ERROR RESPONSES - every status code you can get
+===============================================================================
+
+  All errors share this shape:
+
+      {
+        "error": "http_error",
+        "detail": "A human-readable explanation.",
+        "request_id": "9f2c1a7b4e05"
+      }
+
+  --- 400 Bad Request ------------------------------------------------------
+  The request was understood but the content is unusable. Do not retry
+  without changing something.
+
+    "Could not decode the upload as an image. Supported: .bmp, .jpeg, ..."
+        The file is not a readable image. Check you are sending bytes, not
+        a filename or a base64 string, on the multipart endpoint.
+
+    "The uploaded file is empty."
+        Zero-byte upload.
+
+    "Malformed base64 image data."
+        Your base64 is invalid. Check for whitespace, newlines, or an
+        unstripped data URI on a client that does not handle it.
+
+    "Could not open the PDF: ..."
+        Corrupt or non-PDF content sent as a PDF.
+
+    "The PDF is password protected."
+        Remove the password first. The service will not attempt to crack it.
+
+    "Requested page(s) [7] but the document has 3."
+        Your "pages" selection references pages that do not exist.
+
+    "Could not read 'abc' as a page or range. Use e.g. '1,3,5-7'."
+        Malformed "pages" value.
+
+    "Requested 80 pages but the limit is 50. Narrow the range..."
+        Split the job into smaller page ranges.
+
+    "Extraction takes a single image. Convert the page with /v1/ocr first."
+        You sent a PDF to /v1/extract. Send an image instead.
+
+    "schema is not valid JSON: ..."
+        Your schema string will not parse. On the multipart endpoint,
+        serialise it with your language's JSON encoder rather than building
+        the string by hand.
+
+  --- 401 Unauthorized -----------------------------------------------------
+    "Missing X-API-Key header."
+        You did not send the header at all. Check for typos in the header
+        name - it is case-insensitive but the spelling must be exact.
+
+  --- 403 Forbidden --------------------------------------------------------
+    "Invalid API key."
+        The header was present but the value does not match. Check for a
+        trailing newline or space from however you stored the key.
+
+  --- 413 Payload Too Large ------------------------------------------------
+    "Upload exceeds the 25 MB limit."
+        Compress the image, reduce the scan DPI, or split the PDF. Remember
+        base64 adds about 33 percent.
+
+  --- 422 Unprocessable Content --------------------------------------------
+    {
+      "error": "validation_error",
+      "detail": [ { "loc": ["body","task"], "msg": "...", "type": "..." } ],
+      "request_id": "..."
+    }
+        A field failed validation. Most common causes: an invalid "task"
+        value (only text, formula, table are accepted), a missing required
+        field, or max_new_tokens outside 16-32768 on the base64 endpoints.
+
+  --- 500 Internal Server Error --------------------------------------------
+    {
+      "error": "internal_error",
+      "detail": "RuntimeError: ...",
+      "request_id": "..."
+    }
+        Inference failed. Retry once; if it repeats, send the request_id to
+        your administrator so they can find it in the log.
+
+  --- 503 Service Unavailable ----------------------------------------------
+        Only from /health/ready, meaning the weights are not loaded yet.
+        Wait and retry. If it persists past a couple of minutes after a
+        restart, the load has failed - check the "detail" field.
+
+  RETRY GUIDANCE
+      Retry        : 500, 503, connection timeouts
+      Do NOT retry : 400, 401, 403, 413, 422 - the request itself is wrong
+      Use backoff. Retrying immediately just lengthens the queue.
+
+
+===============================================================================
+ 14. LIMITS
+===============================================================================
+
+  Upload size            25 MB per request
+  Image downscaling      Longest edge capped at 3072 px. Larger images are
+                         scaled down before inference. This is done for
+                         speed - vision token count grows with image AREA.
+  PDF pages              50 per request
+  PDF render DPI         200 (server-side setting, not per request)
+  Output tokens          4096 default, request up to 32768
+  Concurrency            1 - requests queue
+  Inference deadline     900 s per page. If exceeded, you get partial output
+                         with "truncated": true rather than an error.
+
+  Read the live values from GET /v1/info rather than hardcoding these -
+  an administrator can change them without a redeploy.
+
+
+===============================================================================
+ 15. CODE EXAMPLES
+===============================================================================
+
+  ---------------------------------------------------------------- PYTHON --
+  import json
+  import requests
+
+  BASE = "http://3.6.87.90:8081"
+  HEADERS = {"X-API-Key": "your-key-here"}
+  TIMEOUT = 900          # seconds - do not lower this
+
+  # --- OCR a file (image or PDF) ---
+  def ocr(path, task="text", pages=None, max_new_tokens=None):
+      data = {"task": task}
+      if pages:
+          data["pages"] = pages
+      if max_new_tokens:
+          data["max_new_tokens"] = max_new_tokens
+
+      with open(path, "rb") as fh:
+          r = requests.post(
+              f"{BASE}/v1/ocr",
+              headers=HEADERS,
+              files={"file": (path.split("/")[-1], fh)},
+              data=data,
+              timeout=TIMEOUT,
+          )
+
+      if r.status_code != 200:
+          raise RuntimeError(f"{r.status_code}: {r.text}")
+
+      result = r.json()
+      if result["truncated"]:
+          print("WARNING: output was truncated - raise max_new_tokens")
+      return result
+
+  res = ocr("invoice.pdf", pages="1-3")
+  print(res["text"])
+  for page in res["pages"]:
+      print(page["page"], page["seconds"], "s", page["completion_tokens"], "tokens")
+
+  # --- Extract structured fields ---
+  def extract(path, schema, max_new_tokens=None):
+      data = {"schema": json.dumps(schema)}
+      if max_new_tokens:
+          data["max_new_tokens"] = max_new_tokens
+
+      with open(path, "rb") as fh:
+          r = requests.post(
+              f"{BASE}/v1/extract",
+              headers=HEADERS,
+              files={"file": fh},
+              data=data,
+              timeout=TIMEOUT,
+          )
+      r.raise_for_status()
+      return r.json()
+
+  out = extract("invoice.png", {
+      "invoice_no": "",
+      "invoice_date": "",
+      "vendor": {"name": "", "gstin": ""},
+      "total": "",
+  })
+
+  if out["data"] is None:
+      print("Could not parse JSON:", out["parse_error"])
+      print("Raw output was:", out["raw_text"])
+  else:
+      print(out["data"]["invoice_no"], out["data"]["total"])
+
+  # --- Base64 variant ---
+  import base64
+  with open("page.png", "rb") as fh:
+      b64 = base64.b64encode(fh.read()).decode("ascii")
+
+  r = requests.post(
+      f"{BASE}/v1/ocr/base64",
+      headers={**HEADERS, "Content-Type": "application/json"},
+      json={"image": b64, "task": "text", "max_new_tokens": 2048},
+      timeout=TIMEOUT,
+  )
+  print(r.json()["text"])
+
+  # --- Wait for the service to be ready after a restart ---
+  import time
+  def wait_ready(seconds=180):
+      deadline = time.time() + seconds
+      while time.time() < deadline:
+          try:
+              if requests.get(f"{BASE}/health/ready", timeout=10).status_code == 200:
+                  return True
+          except requests.RequestException:
+              pass
+          time.sleep(5)
+      return False
+
+
+  ------------------------------------------------------------ POWERSHELL --
+  $base = "http://3.6.87.90:8081"
+  $key  = "your-key-here"
+
+  # Health - no key needed
+  Invoke-RestMethod "$base/health"
+  Invoke-RestMethod "$base/v1/info" | ConvertTo-Json -Depth 5
+
+  # OCR a file. -Form requires PowerShell 7+.
+  $result = Invoke-RestMethod -Uri "$base/v1/ocr" -Method Post `
+      -Headers @{ "X-API-Key" = $key } `
+      -Form @{
+          file = Get-Item "C:\docs\invoice.pdf"
+          task = "text"
+          pages = "1-3"
+      } `
+      -TimeoutSec 900
+  $result.text
+  $result.pages | Format-Table page, seconds, completion_tokens, truncated
+
+  # On Windows PowerShell 5.1, use curl.exe instead:
+  #   curl.exe -X POST "$base/v1/ocr" -H "X-API-Key: $key" `
+  #     -F "file=@C:\docs\invoice.pdf" -F "task=text" --max-time 900
+
+  # Extract
+  $schema = @{ invoice_no = ""; total = "" } | ConvertTo-Json -Compress
+  $out = Invoke-RestMethod -Uri "$base/v1/extract" -Method Post `
+      -Headers @{ "X-API-Key" = $key } `
+      -Form @{ file = Get-Item "C:\docs\invoice.png"; schema = $schema } `
+      -TimeoutSec 900
+  $out.data
+
+
+  ------------------------------------------------------------------ CURL --
+  # On Windows always write curl.exe - bare "curl" is an alias for
+  # Invoke-WebRequest in PowerShell and takes different arguments.
+
+  # Health
+  curl.exe http://3.6.87.90:8081/health
+
+  # OCR an image
+  curl.exe -X POST http://3.6.87.90:8081/v1/ocr ^
+    -H "X-API-Key: your-key-here" ^
+    -F "file=@invoice.png" ^
+    -F "task=text" ^
+    --max-time 900
+
+  # OCR selected PDF pages
+  curl.exe -X POST http://3.6.87.90:8081/v1/ocr ^
+    -H "X-API-Key: your-key-here" ^
+    -F "file=@contract.pdf" ^
+    -F "pages=1,4-6" ^
+    --max-time 900
+
+  # Table recognition
+  curl.exe -X POST http://3.6.87.90:8081/v1/ocr ^
+    -H "X-API-Key: your-key-here" ^
+    -F "file=@statement.png" -F "task=table" --max-time 900
+
+  # Extract structured fields
+  curl.exe -X POST http://3.6.87.90:8081/v1/extract ^
+    -H "X-API-Key: your-key-here" ^
+    -F "file=@invoice.png" ^
+    -F "schema={\"invoice_no\":\"\",\"total\":\"\"}" ^
+    --max-time 900
+
+  # (Linux/macOS: replace the ^ line continuations with \ )
+
+
+  -------------------------------------------------------------------- C# --
+  using var client = new HttpClient { Timeout = TimeSpan.FromSeconds(900) };
+  client.DefaultRequestHeaders.Add("X-API-Key", "your-key-here");
+
+  using var form = new MultipartFormDataContent();
+  var bytes = await File.ReadAllBytesAsync(@"C:\docs\invoice.pdf");
+  var fileContent = new ByteArrayContent(bytes);
+  fileContent.Headers.ContentType =
+      new System.Net.Http.Headers.MediaTypeHeaderValue("application/pdf");
+  form.Add(fileContent, "file", "invoice.pdf");
+  form.Add(new StringContent("text"), "task");
+
+  var response = await client.PostAsync("http://3.6.87.90:8081/v1/ocr", form);
+  response.EnsureSuccessStatusCode();
+  Console.WriteLine(await response.Content.ReadAsStringAsync());
+
+
+  ------------------------------------------------------------------ JAVA --
+  // OkHttp
+  OkHttpClient client = new OkHttpClient.Builder()
+      .readTimeout(900, TimeUnit.SECONDS)
+      .writeTimeout(900, TimeUnit.SECONDS)
+      .build();
+
+  RequestBody body = new MultipartBody.Builder()
+      .setType(MultipartBody.FORM)
+      .addFormDataPart("file", "invoice.pdf",
+          RequestBody.create(new File("invoice.pdf"),
+                             MediaType.parse("application/pdf")))
+      .addFormDataPart("task", "text")
+      .build();
+
+  Request request = new Request.Builder()
+      .url("http://3.6.87.90:8081/v1/ocr")
+      .addHeader("X-API-Key", "your-key-here")
+      .post(body)
+      .build();
+
+  try (Response response = client.newCall(request).execute()) {
+      System.out.println(response.body().string());
+  }
+
+
+===============================================================================
+ 16. TEST CHECKLIST - positive and negative cases
+===============================================================================
+
+  Work through these in order. The negative cases matter as much as the
+  positive ones - they confirm your error handling is right.
+
+  --- CONNECTIVITY ---------------------------------------------------------
+  [ ] GET /health returns 200
+  [ ] GET /health/ready returns 200 (wait if 503 - weights still loading)
+  [ ] GET /v1/info returns 200 and "model": {"loaded": true}
+  [ ] http://3.6.87.90:8081/docs opens in a browser
+
+  --- AUTHENTICATION -------------------------------------------------------
+  [ ] POST /v1/ocr with NO X-API-Key            -> 401
+  [ ] POST /v1/ocr with a wrong key             -> 403
+  [ ] POST /v1/ocr with the correct key         -> 200
+  [ ] GET /health with no key                   -> 200 (stays open)
+
+  --- OCR, HAPPY PATH ------------------------------------------------------
+  [ ] Single PNG, task=text                     -> text returned
+  [ ] Single JPG                                -> works
+  [ ] Multi-page PDF, no pages field            -> all pages, page_count matches
+  [ ] Same PDF with pages=1                     -> page_count 1
+  [ ] Same PDF with pages=1,3                   -> two entries, page 1 and 3
+  [ ] Same PDF with pages=2-4                   -> three entries
+  [ ] pages=3,1 -> pages array is in order 3 then 1
+  [ ] task=table on a table image               -> structured output
+  [ ] task=formula on an equation image         -> LaTeX output
+  [ ] max_new_tokens=64 on a dense page         -> truncated is true
+  [ ] Base64 endpoint with plain base64         -> 200
+  [ ] Base64 endpoint with a data: URI prefix   -> 200
+
+  --- OCR, ERROR CASES -----------------------------------------------------
+  [ ] Upload a .txt file                        -> 400, mentions "image"
+  [ ] Upload a 0-byte file                      -> 400 "empty"
+  [ ] task=handwriting                          -> 422
+  [ ] pages=99 on a 3-page PDF                  -> 400, names the real count
+  [ ] pages=abc                                 -> 400 with the syntax hint
+  [ ] A file over 25 MB                         -> 413
+  [ ] Base64 endpoint with "not base64"         -> 400
+  [ ] A password-protected PDF                  -> 400 "password protected"
+
+  --- EXTRACT --------------------------------------------------------------
+  [ ] Valid schema on an invoice                -> data populated
+  [ ] Nested schema (vendor.name)               -> nesting preserved
+  [ ] Deliberately irrelevant fields            -> null/empty, NOT invented
+  [ ] Malformed schema string "{not json"       -> 400
+  [ ] A PDF sent to /v1/extract                 -> 400 "single image"
+  [ ] Confirm your code handles "data": null gracefully
+
+  --- BEHAVIOUR UNDER LOAD -------------------------------------------------
+  [ ] Two simultaneous requests: both succeed, the second takes roughly
+      twice as long. This confirms queuing rather than parallelism.
+  [ ] Compare X-Process-Time-Ms with pages[].seconds on the queued request -
+      the difference is time spent waiting.
+
+  --- INTEGRATION ----------------------------------------------------------
+  [ ] Your client timeout is 900 s, not the default
+  [ ] You log request_id from every response
+  [ ] You check "truncated" and act on it
+  [ ] You handle "data": null on extract
+  [ ] You retry only on 500/503/timeout, never on 4xx
+
+
+===============================================================================
+ 17. TROUBLESHOOTING
+===============================================================================
+
+  SYMPTOM                          CAUSE / FIX
+  -------------------------------  ----------------------------------------
+  Connection timed out             Port 8081 blocked by the AWS security
+                                   group or Windows firewall, or the
+                                   service is down. Ask your administrator.
+
+  Connection refused               The port is reachable but nothing is
+                                   listening - the service is stopped.
+
+  503 from /health/ready           Weights still loading. Normal for 30-60 s
+                                   after a restart. If it persists, read the
+                                   "detail" field and escalate.
+
+  Your client times out at 30 s    Your HTTP library's default timeout.
+                                   Set 900 s. This is the single most
+                                   common integration mistake.
+
+  401 despite sending a key        Check the header name spelling, and check
+                                   your key has no trailing newline. Confirm
+                                   auth is even on via GET /v1/info.
+
+  Text is cut off mid-sentence     "truncated": true. Raise max_new_tokens.
+
+  Empty or nonsense text           Image quality. Check the returned "width"
+                                   and "height" - if they are much smaller
+                                   than your original, downscaling to 3072
+                                   px lost detail. Rescan at higher DPI or
+                                   crop to the region you need.
+
+  Slower than expected             You are queued behind another request.
+                                   Compare X-Process-Time-Ms against
+                                   pages[].seconds to see the wait.
+
+  Everything is slow, always       Expected - this is CPU inference, roughly
+                                   25 s per page. Not a fault.
+
+  "data": null on extract          The model did not emit valid JSON. Use
+                                   "raw_text", and simplify the schema -
+                                   fewer fields per call works better.
+
+  Wrong values in extracted data   The model can hallucinate plausible
+                                   values for fields not on the document.
+                                   Always validate. Never post financial
+                                   data straight through without review.
+
+
+===============================================================================
+ 18. FAQ
+===============================================================================
+
+  Q: Does the model reload for every request?
+  A: No. The weights load once when the service starts and stay in memory
+     for the process lifetime. Every request reuses them. That is why
+     /health/ready returns 503 for the first 30-60 seconds after a restart
+     and 200 thereafter.
+
+  Q: Can I send many requests in parallel to go faster?
+  A: No. Concurrency is 1 and a single inference already uses all 8 CPU
+     cores. Parallel requests just queue, and each one appears slower.
+     Send them sequentially.
+
+  Q: What is the form feed in the "text" field?
+  A: The page separator, "\n\f\n". Split on "\f" to recover individual
+     pages, or just read pages[].text instead. Form feed never appears in
+     OCR output so the split is lossless.
+
+  Q: Can I send a Word or Excel file?
+  A: No. Images and PDFs only. Convert to PDF first.
+
+  Q: Is there a batch endpoint?
+  A: No. Send documents one at a time. Because the server processes
+     sequentially anyway, a batch endpoint would not be faster.
+
+  Q: Why is my 4000 x 6000 scan returning width 2048?
+  A: Images are downscaled so the longest edge is at most 3072 px, then the
+     response reports the size actually processed. This is a deliberate
+     speed trade-off - inference cost scales with image area.
+
+  Q: How do I know which model version produced a result?
+  A: GET /v1/info reports model_class, parameter count, dtype and the
+     transformers version. Record it alongside results you intend to keep.
+
+  Q: The service restarted mid-request. What happens?
+  A: You get a connection error. Nothing is queued or persisted - resend.
+
+  Q: Can I get confidence scores?
+  A: No. The model returns text, not per-token confidence. If you need a
+     confidence signal, run the same page twice and compare, or validate
+     against expected patterns in your own code.
+
+  Q: Who do I contact?
+  A: Your administrator. Always include the request_id from the response
+     header or body - it maps directly to lines in the server log.
+
+
+===============================================================================
+ END OF GUIDE
+ Live interactive reference: http://3.6.87.90:8081/docs
+===============================================================================

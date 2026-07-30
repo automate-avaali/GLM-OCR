@@ -22,7 +22,13 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.api import routes_health, routes_ocr
 from app.core.config import Settings, get_settings
-from app.core.logging import get_logger, new_request_id, set_request_id, setup_logging
+from app.core.logging import (
+    get_logger,
+    get_request_id,
+    new_request_id,
+    set_request_id,
+    setup_logging,
+)
 from app.models.loader import model_manager
 
 logger = get_logger(__name__)
@@ -127,7 +133,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             content={
                 "error": "http_error",
                 "detail": str(exc.detail),
-                "request_id": request.headers.get(REQUEST_ID_HEADER, "-"),
+                # get_request_id(), not the inbound header: the middleware
+                # generates an id when the client does not supply one, and that
+                # is the id in the log and in the X-Request-ID response header.
+                # Reading the request header instead reported "-" on every error
+                # from a client that did not send one - which is most of them.
+                "request_id": get_request_id(),
             },
             headers=getattr(exc, "headers", None),
         )
@@ -141,7 +152,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             content={
                 "error": "validation_error",
                 "detail": exc.errors(),
-                "request_id": request.headers.get(REQUEST_ID_HEADER, "-"),
+                # get_request_id(), not the inbound header: the middleware
+                # generates an id when the client does not supply one, and that
+                # is the id in the log and in the X-Request-ID response header.
+                # Reading the request header instead reported "-" on every error
+                # from a client that did not send one - which is most of them.
+                "request_id": get_request_id(),
             },
         )
 
@@ -153,7 +169,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             content={
                 "error": "internal_error",
                 "detail": f"{type(exc).__name__}: {exc}",
-                "request_id": request.headers.get(REQUEST_ID_HEADER, "-"),
+                # get_request_id(), not the inbound header: the middleware
+                # generates an id when the client does not supply one, and that
+                # is the id in the log and in the X-Request-ID response header.
+                # Reading the request header instead reported "-" on every error
+                # from a client that did not send one - which is most of them.
+                "request_id": get_request_id(),
             },
         )
 
