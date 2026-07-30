@@ -7,9 +7,11 @@ __pycache__/
 .mypy_cache/
 
 # --- Virtual environments --------------------------------------------------
-venv/
-.venv/
-env/
+# Root-anchored for the same reason as /models/ below: "env" is a plausible
+# package name, and an unanchored pattern would hide it.
+/venv/
+/.venv/
+/env/
 
 # --- Secrets and machine-specific config -----------------------------------
 # .env.example is committed; .env never is.
@@ -26,7 +28,10 @@ env/
 *.onnx
 *.pt
 *.pth
-models/
+# The leading slash anchors this to the repo root. Without it, a bare "models/"
+# matches at ANY depth and silently swallows app/models/ — which is source code,
+# not weights.
+/models/
 data/hf-cache/
 
 # --- Runtime artefacts -----------------------------------------------------

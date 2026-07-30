@@ -1,0 +1,439 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GLM-OCR Service — Build Report</title>
+<style>
+  :root {
+    --bg: #ffffff;
+    --bg-alt: #f6f7f9;
+    --bg-code: #f2f3f5;
+    --fg: #1a1d21;
+    --fg-dim: #5a6270;
+    --border: #dfe3e8;
+    --accent: #2f6feb;
+    --ok: #1a7f45;
+    --warn: #a1620a;
+    --bad: #b4232c;
+    --mono: ui-monospace, SFMono-Regular, "Cascadia Mono", Consolas, monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #16181c;
+      --bg-alt: #1e2128;
+      --bg-code: #22252c;
+      --fg: #e6e8eb;
+      --fg-dim: #9aa4b2;
+      --border: #31353d;
+      --accent: #6f9bf5;
+      --ok: #55c98a;
+      --warn: #e0a94a;
+      --bad: #f0757f;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 0;
+    background: var(--bg);
+    color: var(--fg);
+    font: 16px/1.65 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  .wrap { max-width: 940px; margin: 0 auto; padding: 48px 24px 96px; }
+
+  header { border-bottom: 3px solid var(--fg); padding-bottom: 22px; margin-bottom: 36px; }
+  h1 { font-size: 2.05rem; line-height: 1.2; margin: 0 0 8px; letter-spacing: -0.02em; }
+  .sub { color: var(--fg-dim); font-size: 1.02rem; margin: 0; }
+  .meta { margin-top: 16px; font-size: 0.86rem; color: var(--fg-dim); font-family: var(--mono); }
+
+  h2 {
+    font-size: 1.32rem; margin: 52px 0 16px; padding-bottom: 8px;
+    border-bottom: 1px solid var(--border); letter-spacing: -0.01em;
+  }
+  h3 { font-size: 1.04rem; margin: 30px 0 10px; }
+  p { margin: 0 0 14px; }
+  ul, ol { margin: 0 0 16px; padding-left: 24px; }
+  li { margin-bottom: 6px; }
+  a { color: var(--accent); }
+  code {
+    font-family: var(--mono); font-size: 0.87em;
+    background: var(--bg-code); padding: 1px 5px; border-radius: 4px;
+  }
+  pre {
+    background: var(--bg-code); border: 1px solid var(--border); border-radius: 8px;
+    padding: 14px 16px; overflow-x: auto; font-family: var(--mono);
+    font-size: 0.84rem; line-height: 1.55; margin: 0 0 18px;
+  }
+  pre code { background: none; padding: 0; font-size: inherit; }
+
+  .table-scroll { overflow-x: auto; margin: 0 0 20px; border: 1px solid var(--border); border-radius: 8px; }
+  table { border-collapse: collapse; width: 100%; font-size: 0.9rem; }
+  th, td { text-align: left; padding: 9px 13px; border-bottom: 1px solid var(--border); vertical-align: top; }
+  th { background: var(--bg-alt); font-weight: 600; white-space: nowrap; }
+  tr:last-child td { border-bottom: none; }
+  td code { white-space: nowrap; }
+  .num { text-align: right; font-family: var(--mono); font-size: 0.85rem; white-space: nowrap; }
+
+  .callout {
+    border-left: 4px solid var(--accent); background: var(--bg-alt);
+    padding: 14px 18px; border-radius: 0 8px 8px 0; margin: 0 0 22px;
+  }
+  .callout.warn { border-left-color: var(--warn); }
+  .callout.ok { border-left-color: var(--ok); }
+  .callout p:last-child { margin-bottom: 0; }
+  .callout strong { display: block; margin-bottom: 4px; }
+
+  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 14px; margin: 0 0 26px; }
+  .card { border: 1px solid var(--border); border-radius: 8px; padding: 14px 16px; background: var(--bg-alt); }
+  .card .k { font-size: 0.74rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--fg-dim); }
+  .card .v { font-size: 1.5rem; font-weight: 650; margin-top: 3px; font-family: var(--mono); letter-spacing: -0.02em; }
+  .card .n { font-size: 0.79rem; color: var(--fg-dim); margin-top: 2px; }
+
+  .flow { margin: 0 0 26px; }
+  .flow-row {
+    border: 1px solid var(--border); border-radius: 8px; background: var(--bg-alt);
+    padding: 11px 16px; display: flex; justify-content: space-between;
+    align-items: baseline; gap: 14px; flex-wrap: wrap;
+  }
+  .flow-row .t { font-weight: 600; }
+  .flow-row .d { color: var(--fg-dim); font-size: 0.85rem; font-family: var(--mono); }
+  .flow-arrow { text-align: center; color: var(--fg-dim); line-height: 1; padding: 5px 0; font-size: 1.1rem; }
+
+  .tag {
+    display: inline-block; font-size: 0.72rem; font-weight: 650; padding: 2px 8px;
+    border-radius: 20px; font-family: var(--mono); white-space: nowrap;
+    text-transform: uppercase; letter-spacing: 0.04em;
+  }
+  .tag.done { background: rgba(26,127,69,0.14); color: var(--ok); }
+  .tag.todo { background: rgba(161,98,10,0.14); color: var(--warn); }
+  .tag.none { background: rgba(180,35,44,0.13); color: var(--bad); }
+
+  footer {
+    margin-top: 60px; padding-top: 20px; border-top: 1px solid var(--border);
+    color: var(--fg-dim); font-size: 0.84rem;
+  }
+  @media print {
+    body { background: #fff; color: #000; }
+    .wrap { max-width: none; padding: 0; }
+    h2 { page-break-after: avoid; }
+    .table-scroll, pre { page-break-inside: avoid; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header>
+  <h1>GLM-OCR Service — Build Report</h1>
+  <p class="sub">What was built in <code>D:\GLM-OCR</code>, why each decision was made, and what has and has not yet been done.</p>
+  <p class="meta">30 July 2026 &nbsp;·&nbsp; commit aa04e5d &nbsp;·&nbsp; automate-avaali/GLM-OCR</p>
+</header>
+
+<div class="cards">
+  <div class="card"><div class="k">Files</div><div class="v">48</div><div class="n">code, tests, docs</div></div>
+  <div class="card"><div class="k">Lines</div><div class="v">3,168</div><div class="n">largest file 29 KB</div></div>
+  <div class="card"><div class="k">Tests</div><div class="v">48</div><div class="n">0 failures, 2.5s</div></div>
+  <div class="card"><div class="k">Lint</div><div class="v">clean</div><div class="n">ruff, 0 findings</div></div>
+</div>
+
+<div class="callout warn">
+  <strong>Read this first</strong>
+  <p>The application is written, tested and pushed. <strong>Nothing has been installed or downloaded yet.</strong> There is no project virtual environment, no PyTorch, and no model weights on any machine — <code>D:\AI</code> does not exist. The repository contains text files only. See <a href="#state">Current state</a> for the precise line between done and not done.</p>
+</div>
+
+<h2 id="what">1. What this is</h2>
+
+<p>A REST API that wraps <a href="https://huggingface.co/zai-org/GLM-OCR">GLM-OCR</a>, a document-OCR model published by Zhipu AI, so that other systems can send it an image or PDF over HTTP and get back text, LaTeX, table markup, or structured JSON. It is built to run on an Intel Xeon with <strong>no GPU</strong>.</p>
+
+<div class="flow">
+  <div class="flow-row"><span class="t">Client</span><span class="d">HTTP: multipart or JSON</span></div>
+  <div class="flow-arrow">▼</div>
+  <div class="flow-row"><span class="t">FastAPI :8081</span><span class="d">app/api/</span></div>
+  <div class="flow-arrow">▼</div>
+  <div class="flow-row"><span class="t">OCR service</span><span class="d">app/services/ — prompts, concurrency gate</span></div>
+  <div class="flow-arrow">▼</div>
+  <div class="flow-row"><span class="t">Hugging Face transformers</span><span class="d">GlmOcrForConditionalGeneration</span></div>
+  <div class="flow-arrow">▼</div>
+  <div class="flow-row"><span class="t">PyTorch</span><span class="d">CPU backend</span></div>
+  <div class="flow-arrow">▼</div>
+  <div class="flow-row"><span class="t">Intel Xeon</span><span class="d">8 threads</span></div>
+</div>
+
+<h2 id="research">2. Research done before writing any code</h2>
+
+<p>The deployment plan this project started from assumed a large model and an unstable dependency chain. Both turned out to be wrong, so the facts were checked against primary sources first. Every number below was read from Hugging Face or the PyPI API, not from memory.</p>
+
+<div class="table-scroll">
+<table>
+  <thead><tr><th>Finding</th><th>Detail</th><th>Consequence</th></tr></thead>
+  <tbody>
+    <tr>
+      <td><strong>GLM-OCR is 0.9B parameters</strong></td>
+      <td>CogViT vision encoder + a <em>GLM-0.5B</em> decoder. Roughly 3.6&nbsp;GB resident in float32.</td>
+      <td>CPU-only is a sound engineering choice here, not a compromise. A 9B model would have made this impractical.</td>
+    </tr>
+    <tr>
+      <td><strong>Class is <code>GlmOcrForConditionalGeneration</code></strong></td>
+      <td>Added in transformers 5.3.</td>
+      <td>The loader prefers it and falls back to <code>AutoModelForImageTextToText</code>, so it works either side of that release.</td>
+    </tr>
+    <tr>
+      <td><strong>Task prompts are exact strings</strong></td>
+      <td><code>Text Recognition:</code>, <code>Formula Recognition:</code>, <code>Table Recognition:</code>, and for extraction <code>请按下列JSON格式输出图中信息:</code> followed by a JSON skeleton.</td>
+      <td>Hardcoded verbatim. An English paraphrase would quietly reduce accuracy, because these are what the model was tuned on.</td>
+    </tr>
+    <tr>
+      <td><strong>transformers is at 5.14.1 on PyPI</strong></td>
+      <td>Well past the ≥5.3 floor that GLM-OCR needs.</td>
+      <td>No <code>git+https://…/transformers.git</code> source install. That instruction is stale — it dates from when the model was brand new. A pinned PyPI range is far better for a reproducible server.</td>
+    </tr>
+    <tr>
+      <td><strong>torch 2.13.0 ships cp311–cp314 Windows wheels</strong></td>
+      <td>Checked wheel tags and <code>requires_python</code> for every dependency.</td>
+      <td>Python 3.11 (server) and 3.12 are both safe. Everything in the stack supports 3.10+.</td>
+    </tr>
+    <tr>
+      <td><strong>Windows PyPI torch is already CPU-only</strong></td>
+      <td>CUDA builds live on a separate index; only Linux bundles CUDA into the PyPI wheel.</td>
+      <td>No <code>--index-url</code> override needed, which keeps <code>pip install -r</code> behaving normally for every other package.</td>
+    </tr>
+    <tr>
+      <td><strong>The <code>glmocr</code> SDK pulls PaddlePaddle</strong></td>
+      <td><code>glmocr[selfhosted]</code> brings in PP-DocLayoutV3 for layout analysis.</td>
+      <td>Not used. Calling transformers directly avoids that entire dependency tree and matches the intended architecture: FastAPI → transformers → PyTorch CPU.</td>
+    </tr>
+  </tbody>
+</table>
+</div>
+
+<h3>What the model actually consists of</h3>
+
+<p>The Hugging Face repository <code>zai-org/GLM-OCR</code> holds 11 files totalling <strong>2.47&nbsp;GB</strong>, MIT licensed:</p>
+
+<div class="table-scroll">
+<table>
+  <thead><tr><th>File</th><th class="num">Size</th><th>Purpose</th></tr></thead>
+  <tbody>
+    <tr><td><code>model.safetensors</code></td><td class="num">2,527.8 MB</td><td><strong>The weights.</strong> The 0.9 billion trained numbers — 99% of the download.</td></tr>
+    <tr><td><code>tokenizer.json</code></td><td class="num">6.5 MB</td><td>Converts text to numbers and back</td></tr>
+    <tr><td><code>config.json</code></td><td class="num">&lt;1 MB</td><td>Architecture blueprint: layer count, dimensions, wiring</td></tr>
+    <tr><td><code>preprocessor_config.json</code></td><td class="num">&lt;1 MB</td><td>How an image is prepared before inference</td></tr>
+    <tr><td><code>chat_template.jinja</code></td><td class="num">&lt;1 MB</td><td>Format for wrapping the prompt and image together</td></tr>
+    <tr><td><code>generation_config.json</code></td><td class="num">&lt;1 MB</td><td>Default decoding settings</td></tr>
+    <tr><td>5 further files</td><td class="num">&lt;1 MB</td><td>README, eval results, tokenizer config, gitattributes</td></tr>
+  </tbody>
+</table>
+</div>
+
+<div class="callout">
+  <strong>Libraries and weights are two separate downloads</strong>
+  <p>The libraries (PyTorch, transformers) are generic machinery — they can run thousands of models but know nothing about documents. The weights are the trained skill. Libraries come from PyPI via <code>scripts/install.ps1</code> into <code>venv\</code>; weights come from Hugging Face via <code>scripts/download_model.py</code> into <code>D:\AI\Models\GLM-OCR</code>. Neither is in git, and neither has been run yet.</p>
+</div>
+
+<h2 id="built">3. What was built</h2>
+
+<h3>Application — <code>app/</code></h3>
+
+<div class="table-scroll">
+<table>
+  <thead><tr><th>File</th><th class="num">Lines</th><th>Responsibility</th></tr></thead>
+  <tbody>
+    <tr><td><code>main.py</code></td><td class="num">161</td><td>App factory, startup/shutdown lifecycle, CORS, request-id and timing middleware, three exception handlers, uvicorn entrypoint</td></tr>
+    <tr><td><code>api/routes_ocr.py</code></td><td class="num">237</td><td>The four OCR endpoints, PDF vs image dispatch, page assembly, tolerant JSON parsing of model output</td></tr>
+    <tr><td><code>api/routes_health.py</code></td><td class="num">50</td><td>Liveness, readiness and runtime-info probes — deliberately unauthenticated so a watchdog can poll them</td></tr>
+    <tr><td><code>core/config.py</code></td><td class="num">154</td><td>Layered settings with validation and derived properties</td></tr>
+    <tr><td><code>core/logging.py</code></td><td class="num">80</td><td>Rotating file + console handlers, per-request id via <code>ContextVar</code>, optional JSON output</td></tr>
+    <tr><td><code>core/security.py</code></td><td class="num">30</td><td>Optional <code>X-API-Key</code> auth using constant-time comparison</td></tr>
+    <tr><td><code>models/loader.py</code></td><td class="num">217</td><td>Lock-guarded singleton weight loading, thread configuration, cross-version <code>from_pretrained</code>, introspection for <code>/v1/info</code></td></tr>
+    <tr><td><code>services/ocr_service.py</code></td><td class="num">260</td><td>Prompt construction, inference, token accounting, generation deadline, concurrency gate, async wrappers</td></tr>
+    <tr><td><code>services/pdf_service.py</code></td><td class="num">105</td><td>PDF → raster pages via PyMuPDF, page-range parsing, password and page-count guards</td></tr>
+    <tr><td><code>schemas/</code></td><td class="num">131</td><td>Typed request and response contracts, which also generate the OpenAPI docs</td></tr>
+    <tr><td><code>utils/images.py</code></td><td class="num">69</td><td>Decoding, format validation, base64 and data-URI handling, downscaling</td></tr>
+    <tr><td><code>utils/uploads.py</code></td><td class="num">54</td><td>Chunked size-limited reads, filename sanitising, optional archiving</td></tr>
+  </tbody>
+</table>
+</div>
+
+<h3>Supporting files</h3>
+
+<div class="table-scroll">
+<table>
+  <thead><tr><th>Path</th><th>What it does</th></tr></thead>
+  <tbody>
+    <tr><td><code>scripts/install.ps1</code></td><td>Idempotent venv + dependency install. Auto-detects Python 3.11/3.12/3.13 via the <code>py</code> launcher, seeds <code>.env</code>, reports resolved versions. Written for PowerShell 5.1, which is what ships with Windows Server.</td></tr>
+    <tr><td><code>scripts/download_model.py</code></td><td>Fetches the weights to a directory outside the repo. Resumable; refuses to run if <code>GLMOCR_MODEL_PATH</code> is still a repo id.</td></tr>
+    <tr><td><code>scripts/smoke_test.py</code></td><td>Loads the model and OCRs a generated invoice with no HTTP involved — separates "the model works here" from "the API works". Prints parameter count, dtype, threads and tokens/second.</td></tr>
+    <tr><td><code>scripts/run_api.ps1</code></td><td>Starts the service. Reads host/port back out of the settings layer so the banner cannot drift from the real binding.</td></tr>
+    <tr><td><code>scripts/install_service.ps1</code></td><td>Registers the API as a Windows service via NSSM: auto-start, restart-on-crash with backoff, log rotation, optional firewall rule.</td></tr>
+    <tr><td><code>scripts/*.bat</code></td><td><code>-ExecutionPolicy Bypass</code> wrappers, so unsigned-script blocking on a server needs no machine-wide policy change.</td></tr>
+    <tr><td><code>requirements/</code></td><td><code>base.txt</code> (platform-independent), <code>windows-cpu.txt</code> (adds torch), <code>dev.txt</code> (adds pytest and ruff)</td></tr>
+    <tr><td><code>config/settings.json</code></td><td>Committed shared defaults — no secrets</td></tr>
+    <tr><td><code>.env.example</code></td><td>Template for per-machine values. Uses forward slashes, because backslashes are ambiguous to the dotenv parser.</td></tr>
+    <tr><td><code>.gitignore</code></td><td>Excludes <code>venv/</code>, <code>.env</code>, all weight formats, logs and runtime artefacts</td></tr>
+    <tr><td><code>.gitattributes</code></td><td>Line-ending normalisation; forces CRLF for <code>.bat</code>/<code>.ps1</code>, which cmd.exe mis-parses otherwise</td></tr>
+    <tr><td><code>docs/DEPLOYMENT.md</code></td><td>Server procedure, release/rollback flow, model upgrade, troubleshooting table keyed to real error messages</td></tr>
+    <tr><td><code>README.md</code></td><td>Architecture, API reference, configuration table, CPU performance guidance</td></tr>
+  </tbody>
+</table>
+</div>
+
+<h2 id="api">4. API surface</h2>
+
+<div class="table-scroll">
+<table>
+  <thead><tr><th>Method</th><th>Path</th><th>Purpose</th></tr></thead>
+  <tbody>
+    <tr><td><code>POST</code></td><td><code>/v1/ocr</code></td><td>OCR an image or PDF (multipart). Supports page ranges like <code>1,4-6</code>.</td></tr>
+    <tr><td><code>POST</code></td><td><code>/v1/ocr/base64</code></td><td>OCR a base64 image (JSON), for callers that cannot post files</td></tr>
+    <tr><td><code>POST</code></td><td><code>/v1/extract</code></td><td>Fill a JSON skeleton from a document image</td></tr>
+    <tr><td><code>POST</code></td><td><code>/v1/extract/base64</code></td><td>Same, base64 input</td></tr>
+    <tr><td><code>GET</code></td><td><code>/health</code></td><td>Liveness — answers before the weights load</td></tr>
+    <tr><td><code>GET</code></td><td><code>/health/ready</code></td><td>Readiness — 503 until weights are resident, with the reason in <code>detail</code></td></tr>
+    <tr><td><code>GET</code></td><td><code>/v1/info</code></td><td>Resolved model, dtype, thread count, load time and limits</td></tr>
+  </tbody>
+</table>
+</div>
+
+<p>Tasks map to prompts: <code>text</code> → full page, <code>formula</code> → LaTeX, <code>table</code> → structured markup. Interactive docs are served at <code>/docs</code>.</p>
+
+<h2 id="decisions">5. Engineering decisions worth knowing</h2>
+
+<div class="table-scroll">
+<table>
+  <thead><tr><th>Decision</th><th>Reasoning</th></tr></thead>
+  <tbody>
+    <tr><td><strong>Weights live outside the repository</strong></td><td>Located via <code>GLMOCR_MODEL_PATH</code>. Upgrading to a future GLM-OCR-v2 becomes a <code>.env</code> edit and a restart — no code change, and clones stay small.</td></tr>
+    <tr><td><strong>Inference runs in a worker thread</strong></td><td>Generation is CPU-bound and would block the event loop, stalling health probes during a long page. Requests pass through a semaphore instead.</td></tr>
+    <tr><td><strong>Concurrency defaults to 1</strong></td><td>A single inference already saturates every core. Raising it makes each request slower without improving throughput, so requests queue.</td></tr>
+    <tr><td><strong>Single uvicorn worker</strong></td><td>Each worker would load its own 3.6 GB copy of the weights and then fight the others for the same cores.</td></tr>
+    <tr><td><strong>Generation deadline</strong></td><td>A stopping criterion checked between tokens — the only interruptible point in <code>generate()</code>. Without it a pathological scan could pin a core until <code>max_new_tokens</code> is exhausted.</td></tr>
+    <tr><td><strong>float32, not bfloat16</strong></td><td>bfloat16 only pays off on Xeons with AMX (Sapphire Rapids and newer) and is slower elsewhere. Configurable, but benchmark before changing.</td></tr>
+    <tr><td><strong>Downscaling to 3072px</strong></td><td>Vision-token count grows with image <em>area</em>, making this the single largest lever on CPU latency. Images are never upscaled.</td></tr>
+    <tr><td><strong>Missing model path fails loudly</strong></td><td>A path-shaped value that does not exist raises immediately rather than silently treating it as a repo id and downloading 2.5 GB.</td></tr>
+    <tr><td><strong>Unparseable extraction returns 200</strong></td><td>The OCR succeeded even if the JSON did not parse, so <code>data</code> is null, <code>raw_text</code> is always populated, and <code>parse_error</code> explains why. A 500 would discard usable output.</td></tr>
+    <tr><td><strong>Health endpoints are unauthenticated</strong></td><td>A load balancer or service watchdog must be able to poll without holding a key.</td></tr>
+    <tr><td><strong>Startup load failure does not crash</strong></td><td>The service starts and reports the reason on <code>/health/ready</code>, which is more useful to an operator than a service that flaps and leaves nothing to query.</td></tr>
+  </tbody>
+</table>
+</div>
+
+<h2 id="verified">6. Verification actually performed</h2>
+
+<p>These were run, not assumed. A throwaway virtual environment was created under the system temp directory — deliberately not in the project — holding only the light dependencies, since torch and transformers are imported lazily and are not needed to exercise the API.</p>
+
+<div class="table-scroll">
+<table>
+  <thead><tr><th>Check</th><th>Result</th></tr></thead>
+  <tbody>
+    <tr><td>Every source file byte-compiles</td><td><span class="tag done">pass</span> <code>compileall</code>, exit 0</td></tr>
+    <tr><td>Test suite</td><td><span class="tag done">pass</span> 48 tests, 0 failures, 0 errors, 2.5s</td></tr>
+    <tr><td>Lint</td><td><span class="tag done">pass</span> <code>ruff check .</code> — all checks passed</td></tr>
+    <tr><td>Service boots over real HTTP</td><td><span class="tag done">pass</span> started on :8099; <code>/health</code> 200, <code>/health/ready</code> 503 (correct pre-load), <code>/v1/info</code> 200</td></tr>
+    <tr><td>Auth enforcement</td><td><span class="tag done">pass</span> 401 without a key, 403 with a wrong key, health still open</td></tr>
+    <tr><td>All routes registered</td><td><span class="tag done">pass</span> 7 paths present in <code>/openapi.json</code></td></tr>
+    <tr><td>Secrets excluded from git</td><td><span class="tag done">pass</span> <code>.env</code>, <code>venv</code>, logs and cache all confirmed untracked</td></tr>
+    <tr><td>No large files committed</td><td><span class="tag done">pass</span> largest file is this report at 29 KB; largest source file 10.5 KB</td></tr>
+    <tr><td>No <em>source</em> accidentally ignored</td><td><span class="tag done">pass</span> after a fix — see <a href="#corrections">corrections</a>. <code>app/models/</code> was being swallowed by an unanchored <code>models/</code> rule.</td></tr>
+    <tr><td>Model inference on real weights</td><td><span class="tag none">not run</span> requires the 2.5 GB download — this is what <code>smoke_test.py</code> is for</td></tr>
+  </tbody>
+</table>
+</div>
+
+<h3>What the tests cover</h3>
+
+<p>Inference is stubbed and <code>GLMOCR_PRELOAD_MODEL</code> is forced off, so the suite runs in seconds with no downloads. It asserts that each <code>task</code> value produces the exact documented prompt string, that a schema reaches the model inside the prompt, that non-images and empty uploads are rejected with 400, that base64 and data-URI inputs work, that page-range parsing handles 18 valid and invalid cases, and that settings layering and path resolution behave.</p>
+
+<h3>A real bug the HTTP check caught</h3>
+
+<div class="callout ok">
+  <strong>Duplicate access logging</strong>
+  <p>Booting the service revealed that <code>uvicorn.access</code> was logging every request a second time — including the <code>/health</code> probes the middleware deliberately skips. A watchdog polling every few seconds would have buried real traffic in the log. uvicorn's own <code>access_log=False</code> only clears that logger's handlers, which is not enough once it propagates to the root handlers; propagation had to be cut explicitly. Fixed in <code>app/core/logging.py</code> and re-verified: six health probes now produce zero log lines, while a real request logs exactly once with its request id.</p>
+  <p>This is the argument for booting the thing rather than trusting a passing test suite — the tests used <code>TestClient</code>, which never starts uvicorn's logging at all.</p>
+</div>
+
+<h2 id="state">7. Current state</h2>
+
+<div class="table-scroll">
+<table>
+  <thead><tr><th>Item</th><th>Status</th><th>Notes</th></tr></thead>
+  <tbody>
+    <tr><td>Application code</td><td><span class="tag done">done</span></td><td>45 files, 2,568 lines</td></tr>
+    <tr><td>Tests and lint</td><td><span class="tag done">done</span></td><td>48 passing, ruff clean</td></tr>
+    <tr><td>Documentation</td><td><span class="tag done">done</span></td><td>README, DEPLOYMENT.md, this report</td></tr>
+    <tr><td>Pushed to GitHub</td><td><span class="tag todo">incomplete</span></td><td><code>aa04e5d</code> is on <code>origin/main</code>, but it is <strong>missing <code>app/models/</code></strong> — a follow-up commit is required before the repo can be cloned and run. See <a href="#corrections">corrections</a>.</td></tr>
+    <tr><td>Local Python 3.11</td><td><span class="tag todo">to do</span></td><td>This machine has only 3.14. Not blocking, but local versions will not mirror the server until installed.</td></tr>
+    <tr><td>Dependencies installed</td><td><span class="tag none">not done</span></td><td>No project venv exists on either machine</td></tr>
+    <tr><td>Model weights</td><td><span class="tag none">not done</span></td><td><code>D:\AI</code> does not exist. Zero bytes downloaded.</td></tr>
+    <tr><td>Server deployment</td><td><span class="tag none">not done</span></td><td>Not yet cloned on the server</td></tr>
+    <tr><td>Windows service</td><td><span class="tag none">not done</span></td><td>Needs <code>nssm.exe</code> on PATH</td></tr>
+    <tr><td>Measured performance</td><td><span class="tag none">unknown</span></td><td>No tokens/second figure exists yet for that Xeon</td></tr>
+  </tbody>
+</table>
+</div>
+
+<h2 id="next">8. Next steps, in order</h2>
+
+<p>On the Windows Server. Stop at whichever step fails rather than continuing — each one proves the previous one worked.</p>
+
+<pre><code>cd D:\
+git clone https://github.com/automate-avaali/GLM-OCR.git
+cd D:\GLM-OCR
+
+.\scripts\install.ps1                                  # 5-10 min, torch is the bulk
+notepad .env                                            # GLMOCR_MODEL_PATH + GLMOCR_API_KEYS
+.\venv\Scripts\python.exe scripts\download_model.py     # the 2.5 GB, resumable
+.\venv\Scripts\python.exe scripts\smoke_test.py         # the step that matters
+.\scripts\run_api.ps1                                   # then curl localhost:8081/health</code></pre>
+
+<p>Then, from an elevated prompt with <a href="https://nssm.cc/download">NSSM</a> on PATH:</p>
+
+<pre><code>.\scripts\install_service.ps1 -OpenFirewall</code></pre>
+
+<div class="callout">
+  <strong><code>smoke_test.py</code> is the meaningful checkpoint</strong>
+  <p>Everything before it is plumbing. That step loads the weights and OCRs a page with no HTTP involved, printing parameter count, resolved dtype, thread count and tokens/second. It produces the first real measurement of GLM-OCR's speed on this hardware, and it isolates model problems from API problems. If tuning is needed afterwards, <code>GLMOCR_MAX_IMAGE_SIDE</code> and <code>GLMOCR_PDF_RENDER_DPI</code> are the two settings that actually move CPU latency.</p>
+</div>
+
+<h2 id="tuning">9. Performance levers</h2>
+
+<p>One inference already uses every core, so parallelism is not a lever — input size and token count are.</p>
+
+<div class="table-scroll">
+<table>
+  <thead><tr><th>Setting</th><th>Default</th><th>Effect</th></tr></thead>
+  <tbody>
+    <tr><td><code>GLMOCR_MAX_IMAGE_SIDE</code></td><td>3072</td><td>Largest single lever. Halving the longest edge cuts vision tokens roughly fourfold. Try 2048 first.</td></tr>
+    <tr><td><code>GLMOCR_PDF_RENDER_DPI</code></td><td>200</td><td>Suits normal print; 150 is noticeably faster; 300 only for small type</td></tr>
+    <tr><td><code>GLMOCR_MAX_NEW_TOKENS</code></td><td>4096</td><td>A dense page needs thousands, a receipt hundreds. Lower per request when the document type is known.</td></tr>
+    <tr><td><code>GLMOCR_TORCH_NUM_THREADS</code></td><td>0 (all cores)</td><td>Reduce only if the box shares work with other services</td></tr>
+    <tr><td><code>GLMOCR_TORCH_DTYPE</code></td><td>float32</td><td>bfloat16 only on AMX-capable Xeons, and benchmark before trusting it</td></tr>
+  </tbody>
+</table>
+</div>
+
+<p><code>GET /v1/info</code> reports the resolved dtype, thread count and load time — the quickest way to confirm the server is configured as intended.</p>
+
+<h2 id="corrections">10. Corrections made along the way</h2>
+
+<ul>
+  <li><strong>Model size.</strong> Work began on the assumption that GLM-OCR was a 9B vision-language model, which would have made CPU inference impractical. Reading the model card showed 0.9B, which changed the whole outlook.</li>
+  <li><strong>transformers install method.</strong> The original plan called for installing transformers from git source. Checking PyPI showed 5.14.1 available, so a pinned range works and reproducibility improves.</li>
+  <li><strong>Duplicate access logging.</strong> Found by booting the service, fixed, re-verified.</li>
+  <li><strong>Commit author.</strong> "Add to automate@avaali account" was initially read as commit attribution rather than repository location, so the first commit went out as <code>Avaali Automation</code>. Corrected by amending to <code>suhasumesh</code> — tree hashes verified identical before the rewrite, confirming no content changed.</li>
+  <li><strong>An unanchored <code>.gitignore</code> rule hid source code.</strong> The weights section contained a bare <code>models/</code> pattern, intended to exclude a top-level weights folder. Git matches such a pattern at <em>any</em> depth, so it silently excluded <code>app/models/</code> — containing <code>loader.py</code>, the module that loads the weights. The first commit therefore went to GitHub without it, and a fresh clone would have failed on import. Local tests never caught this, because the files exist on disk and only git could not see them. Fixed by anchoring the pattern to the repository root as <code>/models/</code>, and the virtual-environment patterns were anchored for the same reason. Verified afterwards that <code>app/models/</code> is visible to git while <code>venv/</code> remains excluded. <strong>The fix needs to be committed and pushed.</strong></li>
+</ul>
+
+<div class="callout warn">
+  <strong>Lesson worth keeping</strong>
+  <p>"The tests pass" and "the repository is complete" are different claims. A passing suite says nothing about what git is tracking. Worth auditing <code>git status --ignored</code> for source files after writing any new <code>.gitignore</code>, and worth preferring root-anchored patterns (<code>/models/</code>) over bare directory names.</p>
+</div>
+
+<footer>
+  <p>GLM-OCR Service build report — 30 July 2026. Model weights are MIT licensed. Companion documents: <code>README.md</code> for API and configuration, <code>docs/DEPLOYMENT.md</code> for the server procedure and troubleshooting.</p>
+</footer>
+
+</div>
+</body>
+</html>
