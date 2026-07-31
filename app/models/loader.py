@@ -46,6 +46,7 @@ class ModelBundle:
     transformers_version: str
     torch_version: str
     model_class: str
+    accelerator: dict[str, Any] = field(default_factory=dict)
     loaded_at: float = field(default_factory=time.time)
 
 
@@ -126,15 +127,15 @@ class ModelManager:
         if not settings.model_is_local:
             common["revision"] = settings.model_revision
 
+        device = _resolve_device(settings.device)
+        dtype = _resolve_dtype(settings.torch_dtype, device)
+
         processor = AutoProcessor.from_pretrained(source, **common)
 
         model = _from_pretrained_with_dtype(
-            model_cls,
-            source,
-            dtype=_DTYPES[settings.torch_dtype],
-            extra=common,
+            model_cls, source, dtype=dtype, extra=common
         )
-        model.to("cpu")
+        model.to(device)
         model.eval()
 
         return ModelBundle(
@@ -142,13 +143,14 @@ class ModelManager:
             model=model,
             source=source,
             dtype=str(next(model.parameters()).dtype).replace("torch.", ""),
-            device="cpu",
+            device=str(next(model.parameters()).device),
             num_threads=torch.get_num_threads(),
             load_seconds=time.perf_counter() - started,
             parameter_count=sum(p.numel() for p in model.parameters()),
             transformers_version=transformers.__version__,
             torch_version=torch.__version__,
             model_class=model_cls_name,
+            accelerator=_accelerator_info(device),
         )
 
     def unload(self) -> None:
@@ -156,10 +158,17 @@ class ModelManager:
         with self._lock:
             if self._bundle is None:
                 return
+            was_cuda = self._bundle.device.startswith("cuda")
             self._bundle = None
             import gc
 
             gc.collect()
+            if was_cuda:
+                # Python's collector does not return VRAM to the driver; torch
+                # holds it in its caching allocator until told otherwise.
+                import torch
+
+                torch.cuda.empty_cache()
             logger.info("GLM-OCR unloaded")
 
     # ----------------------------------------------------------------- helpers
@@ -179,6 +188,7 @@ class ModelManager:
 
     @staticmethod
     def _configure_threads(settings: Settings) -> None:
+        """Set CPU thread counts. Harmless but pointless on a GPU host."""
         import torch
 
         threads = settings.effective_num_threads
@@ -197,6 +207,7 @@ class ModelManager:
             "loaded": self.is_loaded,
             "configured_model_path": settings.model_path,
             "model_is_local": settings.model_is_local,
+            "configured_device": settings.device,
             "configured_dtype": settings.torch_dtype,
             "configured_threads": settings.effective_num_threads,
             "cpu_count": os.cpu_count(),
@@ -217,9 +228,67 @@ class ModelManager:
                     "transformers_version": b.transformers_version,
                     "torch_version": b.torch_version,
                     "loaded_at": b.loaded_at,
+                    "accelerator": b.accelerator,
                 }
             )
         return payload
+
+
+def _resolve_device(configured: str) -> str:
+    """Turn the ``device`` setting into a concrete torch device string.
+
+    ``auto`` falls back to CPU when no GPU is visible. Pinning ``cuda``
+    explicitly raises instead, which is what you want on a GPU host: a silent
+    CPU fallback is a ~25x slowdown that is easy to deploy without noticing.
+    """
+    import torch
+
+    available = torch.cuda.is_available()
+    if configured == "cpu":
+        return "cpu"
+    if configured == "cuda":
+        if not available:
+            raise RuntimeError(
+                "GLMOCR_DEVICE=cuda but torch reports no CUDA device. Check "
+                "`nvidia-smi`, and that torch was installed with CUDA support: "
+                "python -c \"import torch; print(torch.version.cuda)\" should not "
+                "print None."
+            )
+        return "cuda"
+
+    if available:
+        return "cuda"
+    logger.info("No CUDA device visible; running on CPU.")
+    return "cpu"
+
+
+def _resolve_dtype(configured: str, device: str) -> str:
+    """Pick a concrete dtype. ``auto`` means bfloat16 on GPU, float32 on CPU.
+
+    Never passes "auto" through to ``from_pretrained``: transformers would then
+    honour the checkpoint's own dtype, which is bfloat16 — catastrophically slow
+    on a CPU without AMX.
+    """
+    if configured != "auto":
+        return configured
+    return "bfloat16" if device == "cuda" else "float32"
+
+
+def _accelerator_info(device: str) -> dict[str, Any]:
+    """GPU name and memory, for ``/v1/info``. Empty on CPU."""
+    if device != "cuda":
+        return {}
+    import torch
+
+    index = torch.cuda.current_device()
+    props = torch.cuda.get_device_properties(index)
+    return {
+        "name": props.name,
+        "total_memory_gb": round(props.total_memory / 1024**3, 1),
+        "compute_capability": f"{props.major}.{props.minor}",
+        "cuda_version": torch.version.cuda,
+        "device_count": torch.cuda.device_count(),
+    }
 
 
 def _resolve_model_class() -> tuple[Any, str]:

@@ -54,8 +54,23 @@ notepad .env                                           # set GLMOCR_MODEL_PATH
 
 Then open <http://localhost:8081/docs>.
 
-Full server instructions, including running as a Windows service, are in
-[docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
+On Linux, use the shell equivalents:
+
+```bash
+chmod +x scripts/*.sh
+./scripts/install.sh                      # auto-detects GPU vs CPU
+./venv/bin/python scripts/download_model.py
+./venv/bin/python scripts/smoke_test.py
+./scripts/run_api.sh
+```
+
+Full server instructions:
+
+- **Windows / CPU** — [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) (NSSM service, firewall)
+- **Linux / GPU** — [docs/DEPLOY-GPU.md](docs/DEPLOY-GPU.md) (systemd, CUDA, tuning)
+
+One codebase serves both. The difference is `GLMOCR_DEVICE`, the dtype, and which
+requirements file you install — no forked branches.
 
 ---
 
@@ -153,10 +168,11 @@ matter most:
 | `GLMOCR_MODEL_PATH` | `zai-org/GLM-OCR` | A local directory, or a repo id to download on first use |
 | `GLMOCR_PORT` | `8081` | |
 | `GLMOCR_API_KEYS` | *(empty)* | Comma-separated. Empty disables auth |
-| `GLMOCR_TORCH_DTYPE` | `float32` | `bfloat16` only helps on Sapphire Rapids or newer |
-| `GLMOCR_TORCH_NUM_THREADS` | `0` | `0` = every core |
+| `GLMOCR_DEVICE` | `auto` | `auto` \| `cuda` \| `cpu`. **Pin `cuda` on a GPU host** — `auto` silently falls back to CPU, which is ~25× slower |
+| `GLMOCR_TORCH_DTYPE` | `auto` | bfloat16 on GPU, float32 on CPU |
+| `GLMOCR_TORCH_NUM_THREADS` | `0` | CPU only. `0` = every core |
 | `GLMOCR_MAX_IMAGE_SIDE` | `3072` | **The main latency lever** — vision tokens scale with area |
-| `GLMOCR_MAX_CONCURRENCY` | `1` | Requests queue rather than fight for cores |
+| `GLMOCR_MAX_CONCURRENCY` | `1` | CPU: keep at 1, requests queue rather than fight for cores. **GPU: 2–4 is a real throughput win** |
 | `GLMOCR_PDF_RENDER_DPI` | `200` | 150 is faster; 300 only for small print |
 | `GLMOCR_PRELOAD_MODEL` | `true` | Load at startup instead of on first request |
 

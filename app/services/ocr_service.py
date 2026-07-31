@@ -134,7 +134,7 @@ def _build_messages(
 
 
 # ------------------------------------------------------------------- inference
-def _deadline_criteria(seconds: int) -> tuple[Any, Any]:
+def _deadline_criteria(seconds: int, device: Any = "cpu") -> tuple[Any, Any]:
     """Stop generation once *seconds* have elapsed.
 
     Checked between tokens, which is the only place a running ``generate`` call
@@ -153,9 +153,14 @@ def _deadline_criteria(seconds: int) -> tuple[Any, Any]:
             if time.monotonic() >= self.expires_at:
                 self.fired = True
             # Return a per-sequence tensor: transformers 4.4x+ expects that
-            # shape, and a bare bool is rejected on newer releases.
+            # shape, and a bare bool is rejected on newer releases. It must sit
+            # on the same device as input_ids or generate() raises on a
+            # cpu/cuda mismatch.
             return torch.full(
-                (input_ids.shape[0],), self.fired, dtype=torch.bool, device="cpu"
+                (input_ids.shape[0],),
+                self.fired,
+                dtype=torch.bool,
+                device=input_ids.device,
             )
 
     criterion = _Deadline(seconds)
@@ -214,7 +219,9 @@ def run_ocr(
         inputs.pop("token_type_ids", None)
         prompt_tokens = int(inputs["input_ids"].shape[1])
 
-        stopping, deadline = _deadline_criteria(settings.inference_timeout_seconds)
+        stopping, deadline = _deadline_criteria(
+            settings.inference_timeout_seconds, bundle.model.device
+        )
         with torch.inference_mode():
             output = bundle.model.generate(
                 **inputs,

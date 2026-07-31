@@ -1,0 +1,23 @@
+-r base.txt
+
+# PyTorch with CUDA, for a Linux GPU host.
+#
+# On Linux the default PyPI torch wheel ALREADY bundles CUDA - the opposite of
+# Windows, where PyPI ships the CPU build and CUDA lives on a separate index.
+# So no index override is needed here either; it just means the download is
+# ~2.5 GB rather than ~200 MB.
+#
+# The bundled CUDA runtime is independent of the driver: any reasonably recent
+# NVIDIA driver runs it via backward compatibility, so a driver 580 host is fine
+# without matching CUDA versions by hand.
+#
+# If you need a specific CUDA build (an older driver, or to match another
+# framework in the same environment), pin the index instead:
+#     pip install torch torchvision --index-url https://download.pytorch.org/whl/cu129
+torch>=2.6,<3
+torchvision
+
+# Optional: NVIDIA's fused attention kernels. Not required - transformers falls
+# back to its own implementation - but faster on Ampere and newer if it builds
+# cleanly. Compiling takes a long time, so it is left commented out.
+# flash-attn>=2.6

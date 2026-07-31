@@ -6,6 +6,11 @@
 *.cmd text eol=crlf
 *.ps1 text eol=crlf
 
+# Shell scripts must keep LF even when edited on Windows. A CRLF shebang fails
+# with "bad interpreter: /usr/bin/env bash^M", which is a baffling error to hit.
+*.sh text eol=lf
+*.service text eol=lf
+
 # Never let git "fix" binary samples.
 *.png binary
 *.jpg binary

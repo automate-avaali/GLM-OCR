@@ -74,8 +74,8 @@ def main() -> int:
     print("=" * 68)
     print(f"Model path : {settings.model_path}")
     print(f"Local dir  : {settings.model_is_local}")
-    print(f"dtype      : {settings.torch_dtype}")
-    print(f"Threads    : {settings.effective_num_threads}")
+    print(f"Device     : {settings.device} (configured)")
+    print(f"dtype      : {settings.torch_dtype} (configured)")
     print()
 
     if args.image:
@@ -106,7 +106,20 @@ def main() -> int:
     info = model_manager.info()
     print(f"Class      : {info['model_class']}")
     print(f"Parameters : {info['parameters_millions']}M")
-    print(f"Resolved   : {info['dtype']} on {info['device']}, {info['torch_threads']} threads")
+    print(f"Resolved   : {info['dtype']} on {info['device']}")
+
+    # The authoritative check that the GPU is actually being used. An empty
+    # accelerator block means CPU, however the config reads.
+    accelerator = info.get("accelerator") or {}
+    if accelerator:
+        print(
+            f"GPU        : {accelerator['name']}, "
+            f"{accelerator['total_memory_gb']} GiB, "
+            f"sm_{accelerator['compute_capability'].replace('.', '')}, "
+            f"CUDA {accelerator['cuda_version']}"
+        )
+    else:
+        print(f"Threads    : {info['torch_threads']} (CPU - no GPU in use)")
 
     prompt = build_prompt(args.task, schema=args.schema if args.task == "extract" else None)
     print(f"\nPrompt     : {prompt.splitlines()[0]}")

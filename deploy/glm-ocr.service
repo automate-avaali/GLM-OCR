@@ -1,0 +1,51 @@
+# systemd unit for the GLM-OCR API. The Linux equivalent of the NSSM service
+# used on Windows.
+#
+# Install:
+#   sudo cp deploy/glm-ocr.service /etc/systemd/system/glm-ocr.service
+#   sudo sed -i "s|__USER__|$USER|g; s|__ROOT__|$(pwd)|g" /etc/systemd/system/glm-ocr.service
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now glm-ocr
+#
+# Manage:
+#   systemctl status glm-ocr
+#   sudo systemctl restart glm-ocr
+#   journalctl -u glm-ocr -f
+
+[Unit]
+Description=GLM-OCR API
+Documentation=https://github.com/automate-avaali/GLM-OCR
+# nvidia-persistenced is harmless to wait on when absent, and on a GPU host it
+# avoids racing the driver during boot.
+After=network-online.target nvidia-persistenced.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=__USER__
+WorkingDirectory=__ROOT__
+# Settings come from .env in WorkingDirectory. Put secrets there, not here -
+# unit files are world-readable by default.
+ExecStart=__ROOT__/venv/bin/python -m app.main
+
+Restart=on-failure
+# Back off so a broken config cannot spin the CPU restarting.
+RestartSec=15
+# Loading several GB of weights takes time; do not kill a slow but healthy start.
+TimeoutStartSec=900
+TimeoutStopSec=60
+
+# The app writes its own rotating log to logs/; this captures anything that
+# escapes before logging is configured.
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=glm-ocr
+
+# --- Hardening --------------------------------------------------------------
+# Left deliberately mild: NoNewPrivileges and PrivateTmp are safe with CUDA,
+# whereas ProtectHome or a strict DeviceAllow list breaks GPU access.
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

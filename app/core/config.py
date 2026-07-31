@@ -32,6 +32,7 @@ from pydantic_settings import (
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
 DType = Literal["auto", "float32", "bfloat16", "float16"]
+Device = Literal["auto", "cuda", "cpu"]
 
 
 def _resolve(value: str | Path) -> Path:
@@ -74,10 +75,16 @@ class Settings(BaseSettings):
     model_revision: str = "main"
     hf_home: Path = Path("data/hf-cache")
     trust_remote_code: bool = False
-    # float32 is the right default on CPU: bfloat16 only pays off on Xeons with
-    # AMX (Sapphire Rapids and newer) and is slower elsewhere.
-    torch_dtype: DType = "float32"
-    # 0 means "use every physical core".
+    # "auto" picks cuda when a GPU is visible, else cpu. Pin it explicitly to
+    # fail loudly rather than silently fall back to CPU on a GPU host where the
+    # driver or torch build is wrong - a 25x slowdown is easy to miss otherwise.
+    device: Device = "auto"
+    # "auto" resolves per device: bfloat16 on cuda, float32 on cpu.
+    # On CPU, bfloat16 only pays off on Xeons with AMX (Sapphire Rapids and
+    # newer) and is slower elsewhere. On any modern GPU it is the right choice -
+    # half the memory and materially faster than float32.
+    torch_dtype: DType = "auto"
+    # CPU only: 0 means "use every physical core". Ignored on cuda.
     torch_num_threads: int = 0
     preload_model: bool = True
 

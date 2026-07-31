@@ -8,7 +8,8 @@
 
   "model_path": "zai-org/GLM-OCR",
   "model_revision": "main",
-  "torch_dtype": "float32",
+  "device": "auto",
+  "torch_dtype": "auto",
   "torch_num_threads": 0,
   "preload_model": true,
 
