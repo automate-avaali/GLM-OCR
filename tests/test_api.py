@@ -149,14 +149,54 @@ def test_extract_rejects_invalid_schema_json(client, png_bytes, fake_ocr):
     assert response.status_code == 400
 
 
-def test_extract_refuses_a_pdf(client):
+def test_extract_accepts_a_pdf_and_defaults_to_page_one(client, pdf_bytes, fake_ocr):
     response = client.post(
         "/v1/extract",
-        files={"file": ("doc.pdf", b"%PDF-1.4 ...", "application/pdf")},
+        files={"file": ("doc.pdf", pdf_bytes, "application/pdf")},
         data={"schema": '{"a": ""}'},
     )
+    assert response.status_code == 200, response.text
+    assert response.json()["page"] == 1
+
+
+def test_extract_can_target_a_specific_pdf_page(client, pdf_bytes, fake_ocr):
+    response = client.post(
+        "/v1/extract",
+        files={"file": ("doc.pdf", pdf_bytes, "application/pdf")},
+        data={"schema": '{"a": ""}', "page": 3},
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["page"] == 3
+
+
+def test_extract_rejects_a_page_beyond_the_document(client, pdf_bytes, fake_ocr):
+    response = client.post(
+        "/v1/extract",
+        files={"file": ("doc.pdf", pdf_bytes, "application/pdf")},
+        data={"schema": '{"a": ""}', "page": 9},
+    )
     assert response.status_code == 400
-    assert "single image" in response.json()["detail"]
+    assert "has 3" in response.json()["detail"]
+
+
+def test_extract_on_an_image_reports_page_one(client, png_bytes, fake_ocr):
+    response = client.post(
+        "/v1/extract",
+        files={"file": ("p.png", png_bytes, "image/png")},
+        data={"schema": '{"a": ""}'},
+    )
+    assert response.json()["page"] == 1
+
+
+def test_extract_rejects_an_empty_schema(client, png_bytes, fake_ocr):
+    """The base64 endpoint rejects {} via pydantic; the form path must match."""
+    response = client.post(
+        "/v1/extract",
+        files={"file": ("p.png", png_bytes, "image/png")},
+        data={"schema": "{}"},
+    )
+    assert response.status_code == 400
+    assert "at least one field" in response.json()["detail"]
 
 
 # --------------------------------------------------------------------- auth

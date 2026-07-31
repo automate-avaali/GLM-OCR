@@ -1,11 +1,18 @@
 # GLM-OCR Service
 
 A CPU-only REST API around [GLM-OCR](https://huggingface.co/zai-org/GLM-OCR) —
-a 0.9B-parameter document OCR model (CogViT vision encoder + a GLM-0.5B decoder)
-that scores 94.62 on OmniDocBench V1.5.
+a document OCR model (CogViT vision encoder + a GLM-0.5B decoder) that scores
+94.62 on OmniDocBench V1.5. The model card advertises 0.9B parameters; the count
+measured at load is 1,107.4M.
 
-Because it is under a billion parameters, it runs on an ordinary Xeon with no
-GPU: roughly 3.6 GB resident in float32.
+At that size it runs on an ordinary Xeon with no GPU — roughly 3.6 GB resident
+in float32.
+
+> **Latency, measured:** a real 1700×2200 invoice page takes **~194 seconds**
+> (4,828 vision tokens in, 115 out). A smaller 1000×620 page takes ~25 s. Cost
+> is dominated by image *area*, not text volume. This is not a service you call
+> synchronously from a UI — queue the work. See
+> [Performance on CPU](#performance-on-cpu).
 
 ```
 Client
@@ -61,7 +68,7 @@ Interactive docs at `/docs`. Set `X-API-Key` on every `/v1/*` call once
 | --- | --- | --- |
 | `POST` | `/v1/ocr` | OCR an image or PDF (multipart) |
 | `POST` | `/v1/ocr/base64` | OCR a base64 image (JSON) |
-| `POST` | `/v1/extract` | Fill a JSON skeleton from a document image |
+| `POST` | `/v1/extract` | Fill a JSON skeleton from an image or one PDF page |
 | `POST` | `/v1/extract/base64` | Same, base64 input |
 | `GET` | `/health` | Liveness — answers before the model is loaded |
 | `GET` | `/health/ready` | Readiness — 503 until the weights are resident |
@@ -96,11 +103,12 @@ curl.exe -X POST http://localhost:8081/v1/ocr `
   -F "file=@samples/contract.pdf" -F "pages=1,4-6"
 ```
 
-Pull named fields out of a document:
+Pull named fields out of a document. Accepts an image or a PDF; `page` selects
+which PDF page (default 1, one page per call):
 
 ```powershell
 curl.exe -X POST http://localhost:8081/v1/extract `
-  -F "file=@samples/invoice.png" `
+  -F "file=@samples/invoice.pdf" -F "page=1" `
   -F 'schema={"invoice_no":"","invoice_date":"","vendor":{"name":"","gstin":""},"total":""}'
 ```
 
@@ -155,6 +163,17 @@ matter most:
 ---
 
 ## Performance on CPU
+
+Two measured points, float32 on 8 threads:
+
+| Input | Prompt tokens | Output tokens | Seconds |
+| --- | --- | --- | --- |
+| Generated page, 1000×620 | 804 | 91 | 25.4 |
+| Real invoice, 1700×2200 | 4,828 | 115 | 193.7 |
+
+Six times the vision tokens cost roughly eight times the time, while output
+tokens barely moved — the expense is **processing the image, not generating the
+text**.
 
 One inference already uses every core, so the levers are input size and token
 count, not parallelism:

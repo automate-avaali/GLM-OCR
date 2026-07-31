@@ -56,6 +56,20 @@ def png_base64(png_bytes: bytes) -> str:
 
 
 @pytest.fixture
+def pdf_bytes() -> bytes:
+    """A real 3-page PDF, built with the same library the service renders with."""
+    import pymupdf
+
+    doc = pymupdf.open()
+    for number in (1, 2, 3):
+        page = doc.new_page(width=595, height=842)  # A4 points
+        page.insert_text((72, 100), f"PAGE {number} CONTENT", fontsize=24)
+    data = doc.tobytes()
+    doc.close()
+    return data
+
+
+@pytest.fixture
 def fake_ocr(monkeypatch):
     """Replace inference with a deterministic stub.
 

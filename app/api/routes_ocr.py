@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 
+import anyio
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
 from PIL import Image
 
@@ -17,7 +18,6 @@ from app.services.ocr_service import (
     OcrError,
     OcrResult,
     arun_ocr,
-    arun_ocr_many,
     build_prompt,
 )
 from app.utils import uploads
@@ -34,6 +34,54 @@ PAGE_SEPARATOR = "\n\f\n"
 
 def _bad_request(exc: Exception) -> HTTPException:
     return HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+
+
+async def _ocr_pdf(
+    data: bytes,
+    page_numbers: list[int],
+    *,
+    prompt: str,
+    max_new_tokens: int | None,
+    settings: Settings,
+) -> list[OcrResult]:
+    """Render and OCR one page at a time.
+
+    Interleaved rather than render-all-then-OCR-all: only one page image is ever
+    resident, which matters because a rendered A4 page is ~11 MB decoded and the
+    model already holds 3.6 GB.
+    """
+    results: list[OcrResult] = []
+    pages_iter = pdf_service.iter_pages(
+        data,
+        page_numbers,
+        dpi=settings.pdf_render_dpi,
+        max_side=settings.max_image_side,
+    )
+    for rendered in pages_iter:
+        results.append(
+            await arun_ocr(
+                rendered.image,
+                prompt,
+                max_new_tokens=max_new_tokens,
+                settings=settings,
+            )
+        )
+    return results
+
+
+async def _render_single_page(
+    data: bytes, page: int, settings: Settings
+) -> Image.Image:
+    """Rasterise one PDF page off the event loop."""
+    rendered = await anyio.to_thread.run_sync(
+        lambda: pdf_service.render_page(
+            data,
+            page_number=page,
+            dpi=settings.pdf_render_dpi,
+            max_side=settings.max_image_side,
+        )
+    )
+    return rendered.image
 
 
 def _assemble(
@@ -77,7 +125,10 @@ async def ocr_file(
         default=None,
         description="PDF page selection, e.g. '1,3,5-7'. Ignored for images.",
     ),
-    max_new_tokens: int | None = Form(default=None),
+    # Same bounds as the base64 endpoints' pydantic models. Without them the
+    # form endpoints accepted any integer, so an authenticated caller could ask
+    # for a million tokens and occupy a core until the 900s deadline fired.
+    max_new_tokens: int | None = Form(default=None, ge=16, le=32768),
     prompt: str | None = Form(default=None, description="Overrides the task prompt."),
     settings: Settings = Depends(get_settings),
 ) -> OcrResponse:
@@ -92,36 +143,43 @@ async def ocr_file(
     except OcrError as exc:
         raise _bad_request(exc) from exc
 
-    images: list[Image.Image]
     page_numbers: list[int]
+    results: list[OcrResult]
 
-    if is_pdf(file.filename, file.content_type):
-        try:
-            rendered = pdf_service.render_pages(
-                data,
-                dpi=settings.pdf_render_dpi,
-                max_side=settings.max_image_side,
-                selection=pages,
-                max_pages=settings.max_pdf_pages,
-            )
-        except pdf_service.PdfError as exc:
-            raise _bad_request(exc) from exc
-        images = [page.image for page in rendered]
-        page_numbers = [page.page_number for page in rendered]
-    else:
-        try:
-            images = [decode_image(data, max_side=settings.max_image_side)]
-        except UnsupportedMediaError as exc:
-            raise _bad_request(exc) from exc
-        page_numbers = [1]
-
-    logger.info(
-        "OCR request: file=%s task=%s pages=%d", file.filename, task, len(images)
-    )
     try:
-        results = await arun_ocr_many(
-            images, resolved_prompt, max_new_tokens=max_new_tokens, settings=settings
-        )
+        if is_pdf(file.filename, file.content_type):
+            # Validate the range before rendering anything, so a bad selection
+            # is a fast 400 rather than a 400 after minutes of rasterising.
+            page_numbers = pdf_service.plan_pages(
+                data, selection=pages, max_pages=settings.max_pdf_pages
+            )
+            logger.info(
+                "OCR request: file=%s task=%s pdf pages=%d",
+                file.filename,
+                task,
+                len(page_numbers),
+            )
+            results = await _ocr_pdf(
+                data,
+                page_numbers,
+                prompt=resolved_prompt,
+                max_new_tokens=max_new_tokens,
+                settings=settings,
+            )
+        else:
+            image = decode_image(data, max_side=settings.max_image_side)
+            page_numbers = [1]
+            logger.info("OCR request: file=%s task=%s image", file.filename, task)
+            results = [
+                await arun_ocr(
+                    image,
+                    resolved_prompt,
+                    max_new_tokens=max_new_tokens,
+                    settings=settings,
+                )
+            ]
+    except (pdf_service.PdfError, UnsupportedMediaError) as exc:
+        raise _bad_request(exc) from exc
     except OcrError as exc:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(exc)
@@ -173,38 +231,50 @@ async def ocr_base64(
     summary="Extract structured fields from a document image",
     description=(
         "Send a JSON skeleton in the 'schema' form field; the model fills it in. "
-        "Example: {\"invoice_no\": \"\", \"total\": \"\", \"vendor\": {\"name\": \"\"}}"
+        "Example: {\"invoice_no\": \"\", \"total\": \"\", \"vendor\": {\"name\": \"\"}}. "
+        "Accepts an image or a PDF; for a PDF, use 'page' to choose which page."
     ),
 )
 async def extract_file(
-    file: UploadFile = File(description="Image of the document."),
+    file: UploadFile = File(description="Image or PDF of the document."),
     # Sent as "schema" on the wire; named differently in Python because a field
     # literally called `schema` shadows a BaseModel attribute and warns.
     extract_schema: str = Form(
         alias="schema", description="JSON object of fields to extract."
     ),
+    # Deliberately one page, not a range: extraction fills a single schema, and
+    # each page costs minutes on CPU, so a multi-page default would surprise
+    # callers with a half-hour request.
+    page: int = Form(
+        default=1,
+        ge=1,
+        description="For PDFs, which 1-based page to extract from. Ignored for images.",
+    ),
     instruction: str | None = Form(default=None),
-    max_new_tokens: int | None = Form(default=None),
+    # Same bounds as the base64 endpoints' pydantic models. Without them the
+    # form endpoints accepted any integer, so an authenticated caller could ask
+    # for a million tokens and occupy a core until the 900s deadline fired.
+    max_new_tokens: int | None = Form(default=None, ge=16, le=32768),
     settings: Settings = Depends(get_settings),
 ) -> ExtractResponse:
     data = await uploads.read_limited(file, settings.max_upload_bytes)
 
-    if is_pdf(file.filename, file.content_type):
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Extraction takes a single image. Convert the page with /v1/ocr first.",
-        )
-
     try:
-        image = decode_image(data, max_side=settings.max_image_side)
         prompt = build_prompt("extract", schema=extract_schema, instruction=instruction)
-    except (UnsupportedMediaError, OcrError) as exc:
+        if is_pdf(file.filename, file.content_type):
+            image = await _render_single_page(data, page, settings)
+            source_page = page
+        else:
+            image = decode_image(data, max_side=settings.max_image_side)
+            source_page = 1
+    except (UnsupportedMediaError, OcrError, pdf_service.PdfError) as exc:
         raise _bad_request(exc) from exc
 
+    logger.info("Extract request: file=%s page=%d", file.filename, source_page)
     result = await arun_ocr(
         image, prompt, max_new_tokens=max_new_tokens, settings=settings
     )
-    return _extract_response(result, file.filename)
+    return _extract_response(result, file.filename, page=source_page)
 
 
 @router.post(
@@ -230,7 +300,9 @@ async def extract_base64(
     return _extract_response(result, None)
 
 
-def _extract_response(result: OcrResult, filename: str | None) -> ExtractResponse:
+def _extract_response(
+    result: OcrResult, filename: str | None, *, page: int = 1
+) -> ExtractResponse:
     """Parse the model's JSON, keeping the raw text either way.
 
     A parse failure is reported as a 200 with ``data: null`` rather than a 5xx:
@@ -240,6 +312,7 @@ def _extract_response(result: OcrResult, filename: str | None) -> ExtractRespons
     return ExtractResponse(
         request_id=get_request_id(),
         filename=filename,
+        page=page,
         data=data,
         raw_text=result.text,
         parse_error=parse_error,

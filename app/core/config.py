@@ -55,7 +55,8 @@ class Settings(BaseSettings):
 
     # ---------------------------------------------------------------- service
     app_name: str = "GLM-OCR Service"
-    app_version: str = "1.0.0"
+    # Bumped for the /v1/extract PDF support and its additive `page` field.
+    app_version: str = "1.1.0"
     environment: Literal["development", "staging", "production"] = "production"
     host: str = "0.0.0.0"
     port: int = 8081

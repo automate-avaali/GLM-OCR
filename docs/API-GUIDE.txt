@@ -379,12 +379,21 @@ CONTENTS
       X-API-Key: <your-key>
 
   FORM FIELDS
-      file             REQUIRED  Image of the document. PDFs are REJECTED
-                                 with 400 - convert the page first via
-                                 /v1/ocr, or send an image of the page.
+      file             REQUIRED  Image OR PDF of the document.
       schema           REQUIRED  A JSON object as a string. Keys are the
                                  fields you want; use empty strings as
                                  placeholder values. Nesting is supported.
+                                 An empty object {} is rejected with 400.
+      page             optional  For PDFs, which 1-based page to extract
+                                 from. Default 1. Ignored for images.
+                                 ONE page only, not a range: extraction
+                                 fills a single schema, and each page costs
+                                 minutes on CPU - a multi-page default would
+                                 turn one call into a half-hour request. To
+                                 extract from several pages, call the
+                                 endpoint once per page.
+                                 A page beyond the document returns 400
+                                 naming the real page count.
       instruction      optional  Overrides the default instruction sent with
                                  the schema. The default is the Chinese
                                  instruction from the model card, which is
@@ -413,6 +422,7 @@ CONTENTS
       {
         "request_id": "3b7e9c1d5a20",
         "filename": "invoice.png",
+        "page": 1,
         "data": {
           "invoice_no": "INV-2026-0042",
           "invoice_date": "30-07-2026",
@@ -580,8 +590,11 @@ CONTENTS
     "Requested 80 pages but the limit is 50. Narrow the range..."
         Split the job into smaller page ranges.
 
-    "Extraction takes a single image. Convert the page with /v1/ocr first."
-        You sent a PDF to /v1/extract. Send an image instead.
+    "Requested page 9 but the document has 3."
+        The 'page' value on /v1/extract is beyond the end of the PDF.
+
+    "schema must contain at least one field, e.g. {\"invoice_no\": \"\"}."
+        You sent an empty schema object.
 
     "schema is not valid JSON: ..."
         Your schema string will not parse. On the multipart endpoint,
@@ -911,7 +924,10 @@ CONTENTS
   [ ] Nested schema (vendor.name)               -> nesting preserved
   [ ] Deliberately irrelevant fields            -> null/empty, NOT invented
   [ ] Malformed schema string "{not json"       -> 400
-  [ ] A PDF sent to /v1/extract                 -> 400 "single image"
+  [ ] Empty schema "{}"                         -> 400 "at least one field"
+  [ ] A PDF with no page field                  -> 200, "page": 1
+  [ ] Same PDF with page=3                      -> 200, "page": 3
+  [ ] Same PDF with page=99                     -> 400, names the page count
   [ ] Confirm your code handles "data": null gracefully
 
   --- BEHAVIOUR UNDER LOAD -------------------------------------------------

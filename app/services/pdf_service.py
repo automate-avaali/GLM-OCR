@@ -9,6 +9,8 @@ tooling is awkward to install.
 from __future__ import annotations
 
 import io
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any
 
@@ -89,44 +91,80 @@ def page_count(data: bytes) -> int:
         raise PdfError(f"Could not open the PDF: {exc}") from exc
 
 
-def render_pages(
-    data: bytes,
-    *,
-    dpi: int,
-    max_side: int,
-    selection: str | None = None,
-    max_pages: int | None = None,
-) -> list[RenderedPage]:
-    """Rasterise the selected pages of *data* at *dpi*."""
+@contextmanager
+def _opened(data: bytes) -> Iterator[Any]:
+    """Open *data* as a PDF, translating every failure into :class:`PdfError`."""
     pymupdf = _require_pymupdf()
-
     try:
         doc = pymupdf.open(stream=data, filetype="pdf")
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:  # noqa: BLE001 - pymupdf raises several types
         raise PdfError(f"Could not open the PDF: {exc}") from exc
-
     with doc:
         if doc.needs_pass:
             raise PdfError("The PDF is password protected.")
+        yield doc
 
+
+def plan_pages(
+    data: bytes,
+    *,
+    selection: str | None = None,
+    max_pages: int | None = None,
+) -> list[int]:
+    """Validate *selection* and return the page numbers to render.
+
+    Separated from rendering so a bad range fails fast with a 400 before any
+    rasterising happens. Opening a PDF only parses its index, so this is cheap.
+    """
+    with _opened(data) as doc:
         wanted = parse_page_selection(selection, doc.page_count)
-        if max_pages is not None and len(wanted) > max_pages:
-            raise PdfError(
-                f"Requested {len(wanted)} pages but the limit is {max_pages}. "
-                "Narrow the range with the 'pages' parameter."
-            )
 
-        rendered: list[RenderedPage] = []
-        for number in wanted:
+    if max_pages is not None and len(wanted) > max_pages:
+        raise PdfError(
+            f"Requested {len(wanted)} pages but the limit is {max_pages}. "
+            "Narrow the range with the 'pages' parameter."
+        )
+    return wanted
+
+
+def render_page(data: bytes, *, page_number: int, dpi: int, max_side: int) -> RenderedPage:
+    """Rasterise one page. *page_number* is 1-based."""
+    with _opened(data) as doc:
+        if page_number < 1 or page_number > doc.page_count:
+            raise PdfError(
+                f"Requested page {page_number} but the document has {doc.page_count}."
+            )
+        pixmap = doc.load_page(page_number - 1).get_pixmap(dpi=dpi, alpha=False)
+        image = Image.open(io.BytesIO(pixmap.tobytes("png")))
+        image.load()
+
+    return RenderedPage(
+        page_number=page_number,
+        image=downscale(image.convert("RGB"), max_side=max_side),
+    )
+
+
+def iter_pages(
+    data: bytes,
+    page_numbers: Sequence[int],
+    *,
+    dpi: int,
+    max_side: int,
+) -> Iterator[RenderedPage]:
+    """Yield the requested pages one at a time.
+
+    Lazy on purpose. A rendered A4 page at 200 dpi is ~11 MB decoded, so
+    materialising a 50-page document at once cost ~580 MB on top of the 3.6 GB
+    of model weights - enough to exhaust a small instance. Yielding keeps one
+    page resident while the caller OCRs it.
+    """
+    with _opened(data) as doc:
+        for number in page_numbers:
             pixmap = doc.load_page(number - 1).get_pixmap(dpi=dpi, alpha=False)
             image = Image.open(io.BytesIO(pixmap.tobytes("png")))
             image.load()
-            rendered.append(
-                RenderedPage(
-                    page_number=number,
-                    image=downscale(image.convert("RGB"), max_side=max_side),
-                )
+            yield RenderedPage(
+                page_number=number,
+                image=downscale(image.convert("RGB"), max_side=max_side),
             )
-
-    logger.info("Rendered %d PDF page(s) at %d dpi", len(rendered), dpi)
-    return rendered
+    logger.info("Rendered %d PDF page(s) at %d dpi", len(page_numbers), dpi)

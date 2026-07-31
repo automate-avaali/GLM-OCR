@@ -12,9 +12,11 @@ from __future__ import annotations
 import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from typing import Any
 
 import anyio
 from fastapi import FastAPI, Request, status
+from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -36,13 +38,38 @@ logger = get_logger(__name__)
 REQUEST_ID_HEADER = "X-Request-ID"
 
 DESCRIPTION = """
-CPU-only OCR service around **GLM-OCR** (0.9B: CogViT vision encoder + GLM-0.5B decoder).
+CPU-only OCR service around **GLM-OCR** — a CogViT vision encoder plus a GLM-0.5B
+decoder, 1,107M parameters as measured at load (the model card advertises 0.9B).
 
-* `POST /v1/ocr` — image or PDF in, text/markdown out
-* `POST /v1/extract` — fill a JSON skeleton from a document image
+### Endpoints
+
+* `POST /v1/ocr` — image or PDF in, text / LaTeX / table markup out
+* `POST /v1/extract` — fill a JSON skeleton from an image or one PDF page
+* `GET /v1/info` — resolved model, limits and thread count
 * `GET /health/ready` — 503 until the weights are resident
 
-Set `X-API-Key` when `GLMOCR_API_KEYS` is configured on the server.
+### Before you integrate
+
+**This runs on CPU. Budget 25 seconds to 3 minutes per page** — time scales with
+image *area*, not text volume, because vision tokens dominate the prompt.
+
+1. **Set a 900-second client timeout.** A default 30s timeout fails on nearly
+   every real request. This is the most common integration mistake.
+2. **Requests queue, they do not parallelise.** One inference already uses every
+   core, so ten concurrent calls make each one slower, not the batch faster.
+   Send them sequentially.
+3. **Check `truncated` in the response.** If true, generation hit the token limit
+   and your text is incomplete — retry with a higher `max_new_tokens`.
+4. **On `/v1/extract`, handle `data: null`.** A JSON parse failure still returns
+   200, because the OCR succeeded — fall back to `raw_text` and read
+   `parse_error`.
+
+Send `X-API-Key` on every `/v1/*` call when `GLMOCR_API_KEYS` is configured.
+`/health*` and `/v1/info` stay open so monitoring needs no credential.
+
+**Note for this page:** optional fields below are pre-filled with placeholders
+like `string` and `0`. Swagger sends those literally — **clear them** before
+Execute, or e.g. `prompt=string` will replace the model's trained prompt.
 """
 
 
@@ -80,6 +107,30 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     finally:
         logger.info("Shutting down")
         model_manager.unload()
+
+
+def _serialisable_errors(exc: RequestValidationError) -> list[dict[str, Any]]:
+    """Make ``exc.errors()`` safe to hand to ``json.dumps``.
+
+    When a pydantic ``field_validator`` raises ``ValueError``, pydantic puts the
+    raw exception object into the error's ``ctx``. Serialising that fails with
+    "Object of type ValueError is not JSON serializable" *inside the error
+    handler*, turning a clean 422 into a 500. ``input`` can also hold raw upload
+    bytes, which are equally unserialisable.
+    """
+    cleaned: list[dict[str, Any]] = []
+    for error in exc.errors():
+        item: dict[str, Any] = {}
+        for key, value in error.items():
+            if key == "ctx" and isinstance(value, dict):
+                item[key] = {k: str(v) for k, v in value.items()}
+            elif key == "input" and isinstance(value, bytes | bytearray):
+                item[key] = f"<{len(value)} bytes>"
+            else:
+                item[key] = value
+        cleaned.append(item)
+    # Final safety net for anything else pydantic decides to include.
+    return jsonable_encoder(cleaned)
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -151,7 +202,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             status_code=422,
             content={
                 "error": "validation_error",
-                "detail": exc.errors(),
+                "detail": _serialisable_errors(exc),
                 # get_request_id(), not the inbound header: the middleware
                 # generates an id when the client does not supply one, and that
                 # is the id in the log and in the X-Request-ID response header.

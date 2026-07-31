@@ -127,20 +127,25 @@
 
 <header>
   <h1>GLM-OCR Service — Build Report</h1>
-  <p class="sub">What was built in <code>D:\GLM-OCR</code>, why each decision was made, and what has and has not yet been done.</p>
-  <p class="meta">30 July 2026 &nbsp;·&nbsp; commit aa04e5d &nbsp;·&nbsp; automate-avaali/GLM-OCR</p>
+  <p class="sub">What was built in <code>D:\GLM-OCR</code>, why each decision was made, what was measured, and what remains.</p>
+  <p class="meta">31 July 2026 &nbsp;·&nbsp; v1.1.0 &nbsp;·&nbsp; automate-avaali/GLM-OCR</p>
 </header>
 
 <div class="cards">
-  <div class="card"><div class="k">Files</div><div class="v">48</div><div class="n">code, tests, docs</div></div>
-  <div class="card"><div class="k">Lines</div><div class="v">3,168</div><div class="n">largest file 29 KB</div></div>
-  <div class="card"><div class="k">Tests</div><div class="v">48</div><div class="n">0 failures, 2.5s</div></div>
+  <div class="card"><div class="k">Files</div><div class="v">52</div><div class="n">code, tests, docs</div></div>
+  <div class="card"><div class="k">Lines</div><div class="v">4,471</div><div class="n">no file over 40 KB</div></div>
+  <div class="card"><div class="k">Tests</div><div class="v">89</div><div class="n">0 failures, 4.4s</div></div>
   <div class="card"><div class="k">Lint</div><div class="v">clean</div><div class="n">ruff, 0 findings</div></div>
 </div>
 
+<div class="callout ok">
+  <strong>Status: deployed and serving</strong>
+  <p>Running as a Windows service on an AWS EC2 instance, auto-starting on boot, reachable over the internet, API-key protected. Weights load once at startup and stay resident. A real invoice PDF has been OCR'd end to end through the public endpoint with accurate output.</p>
+</div>
+
 <div class="callout warn">
-  <strong>Read this first</strong>
-  <p>The application is written, tested and pushed. <strong>Nothing has been installed or downloaded yet.</strong> There is no project virtual environment, no PyTorch, and no model weights on any machine — <code>D:\AI</code> does not exist. The repository contains text files only. See <a href="#state">Current state</a> for the precise line between done and not done.</p>
+  <strong>The number that shapes everything: 193 seconds per page</strong>
+  <p>A real 1700&times;2200 invoice page took <strong>193.7 seconds</strong> — 4,828 vision tokens in the prompt, 115 tokens out. Time scales with image <em>area</em>, not text volume. At roughly three minutes a page this cannot be called synchronously from a user interface; it needs to be a queued background job. Section&nbsp;9 covers the two settings that roughly halve it.</p>
 </div>
 
 <h2 id="what">1. What this is</h2>
@@ -170,8 +175,8 @@
   <thead><tr><th>Finding</th><th>Detail</th><th>Consequence</th></tr></thead>
   <tbody>
     <tr>
-      <td><strong>GLM-OCR is 0.9B parameters</strong></td>
-      <td>CogViT vision encoder + a <em>GLM-0.5B</em> decoder. Roughly 3.6&nbsp;GB resident in float32.</td>
+      <td><strong>GLM-OCR is about 1.1B parameters</strong></td>
+      <td>CogViT vision encoder + a <em>GLM-0.5B</em> decoder. Roughly 3.6&nbsp;GB resident in float32. The model card advertises 0.9B; the figure measured at load is <strong>1,107.4M</strong>, so the card evidently counts a subset.</td>
       <td>CPU-only is a sound engineering choice here, not a compromise. A 9B model would have made this impractical.</td>
     </tr>
     <tr>
@@ -248,7 +253,7 @@
     <tr><td><code>core/security.py</code></td><td class="num">30</td><td>Optional <code>X-API-Key</code> auth using constant-time comparison</td></tr>
     <tr><td><code>models/loader.py</code></td><td class="num">217</td><td>Lock-guarded singleton weight loading, thread configuration, cross-version <code>from_pretrained</code>, introspection for <code>/v1/info</code></td></tr>
     <tr><td><code>services/ocr_service.py</code></td><td class="num">260</td><td>Prompt construction, inference, token accounting, generation deadline, concurrency gate, async wrappers</td></tr>
-    <tr><td><code>services/pdf_service.py</code></td><td class="num">105</td><td>PDF → raster pages via PyMuPDF, page-range parsing, password and page-count guards</td></tr>
+    <tr><td><code>services/pdf_service.py</code></td><td class="num">138</td><td>PDF → raster pages via PyMuPDF. Validation (<code>plan_pages</code>) is separate from rendering, and rendering is a generator yielding one page at a time</td></tr>
     <tr><td><code>schemas/</code></td><td class="num">131</td><td>Typed request and response contracts, which also generate the OpenAPI docs</td></tr>
     <tr><td><code>utils/images.py</code></td><td class="num">69</td><td>Decoding, format validation, base64 and data-URI handling, downscaling</td></tr>
     <tr><td><code>utils/uploads.py</code></td><td class="num">54</td><td>Chunked size-limited reads, filename sanitising, optional archiving</td></tr>
@@ -287,7 +292,7 @@
   <tbody>
     <tr><td><code>POST</code></td><td><code>/v1/ocr</code></td><td>OCR an image or PDF (multipart). Supports page ranges like <code>1,4-6</code>.</td></tr>
     <tr><td><code>POST</code></td><td><code>/v1/ocr/base64</code></td><td>OCR a base64 image (JSON), for callers that cannot post files</td></tr>
-    <tr><td><code>POST</code></td><td><code>/v1/extract</code></td><td>Fill a JSON skeleton from a document image</td></tr>
+    <tr><td><code>POST</code></td><td><code>/v1/extract</code></td><td>Fill a JSON skeleton from an image or one PDF page (<code>page</code>, default 1)</td></tr>
     <tr><td><code>POST</code></td><td><code>/v1/extract/base64</code></td><td>Same, base64 input</td></tr>
     <tr><td><code>GET</code></td><td><code>/health</code></td><td>Liveness — answers before the weights load</td></tr>
     <tr><td><code>GET</code></td><td><code>/health/ready</code></td><td>Readiness — 503 until weights are resident, with the reason in <code>detail</code></td></tr>
@@ -310,7 +315,10 @@
     <tr><td><strong>Single uvicorn worker</strong></td><td>Each worker would load its own 3.6 GB copy of the weights and then fight the others for the same cores.</td></tr>
     <tr><td><strong>Generation deadline</strong></td><td>A stopping criterion checked between tokens — the only interruptible point in <code>generate()</code>. Without it a pathological scan could pin a core until <code>max_new_tokens</code> is exhausted.</td></tr>
     <tr><td><strong>float32, not bfloat16</strong></td><td>bfloat16 only pays off on Xeons with AMX (Sapphire Rapids and newer) and is slower elsewhere. Configurable, but benchmark before changing.</td></tr>
-    <tr><td><strong>Downscaling to 3072px</strong></td><td>Vision-token count grows with image <em>area</em>, making this the single largest lever on CPU latency. Images are never upscaled.</td></tr>
+    <tr><td><strong>Downscaling to 3072px</strong></td><td>Vision-token count grows with image <em>area</em>, making this the single largest lever on CPU latency. Images are never upscaled. Confirmed in practice: 1700&times;2200 produced 4,828 prompt tokens against 804 for 1000&times;620.</td></tr>
+    <tr><td><strong>PDF pages render one at a time</strong></td><td>Rendering is a generator, interleaved with inference, so peak memory is one page (~11&nbsp;MB) rather than all of them. Materialising 50 pages up front cost ~580&nbsp;MB on top of the 3.6&nbsp;GB of weights — enough to exhaust a small instance.</td></tr>
+    <tr><td><strong>Page validation precedes rendering</strong></td><td><code>plan_pages()</code> reads only the PDF index, so an out-of-range <code>pages</code> value is a fast 400 instead of a 400 arriving after minutes of rasterising. A test asserts the model is invoked zero times on that path.</td></tr>
+    <tr><td><strong><code>/v1/extract</code> takes one page, not a range</strong></td><td>Extraction fills a single schema, and each page costs minutes. A multi-page default would silently turn one call into a half-hour request.</td></tr>
     <tr><td><strong>Missing model path fails loudly</strong></td><td>A path-shaped value that does not exist raises immediately rather than silently treating it as a repo id and downloading 2.5 GB.</td></tr>
     <tr><td><strong>Unparseable extraction returns 200</strong></td><td>The OCR succeeded even if the JSON did not parse, so <code>data</code> is null, <code>raw_text</code> is always populated, and <code>parse_error</code> explains why. A 500 would discard usable output.</td></tr>
     <tr><td><strong>Health endpoints are unauthenticated</strong></td><td>A load balancer or service watchdog must be able to poll without holding a key.</td></tr>
@@ -328,7 +336,9 @@
   <thead><tr><th>Check</th><th>Result</th></tr></thead>
   <tbody>
     <tr><td>Every source file byte-compiles</td><td><span class="tag done">pass</span> <code>compileall</code>, exit 0</td></tr>
-    <tr><td>Test suite</td><td><span class="tag done">pass</span> 48 tests, 0 failures, 0 errors, 2.5s</td></tr>
+    <tr><td>Test suite</td><td><span class="tag done">pass</span> 89 tests, 0 failures, 0 errors, 4.4s</td></tr>
+    <tr><td>PowerShell scripts parse</td><td><span class="tag done">pass</span> <code>[Parser]::ParseFile</code> on all three, plus an ASCII-only assertion in the suite</td></tr>
+    <tr><td>PDF pipeline on a real PDF</td><td><span class="tag done">pass</span> rendering, DPI scaling, page order, encryption detection and corrupt-file handling exercised against a PyMuPDF-generated document</td></tr>
     <tr><td>Lint</td><td><span class="tag done">pass</span> <code>ruff check .</code> — all checks passed</td></tr>
     <tr><td>Service boots over real HTTP</td><td><span class="tag done">pass</span> started on :8099; <code>/health</code> 200, <code>/health/ready</code> 503 (correct pre-load), <code>/v1/info</code> 200</td></tr>
     <tr><td>Auth enforcement</td><td><span class="tag done">pass</span> 401 without a key, 403 with a wrong key, health still open</td></tr>
@@ -336,7 +346,9 @@
     <tr><td>Secrets excluded from git</td><td><span class="tag done">pass</span> <code>.env</code>, <code>venv</code>, logs and cache all confirmed untracked</td></tr>
     <tr><td>No large files committed</td><td><span class="tag done">pass</span> largest file is this report at 29 KB; largest source file 10.5 KB</td></tr>
     <tr><td>No <em>source</em> accidentally ignored</td><td><span class="tag done">pass</span> after a fix — see <a href="#corrections">corrections</a>. <code>app/models/</code> was being swallowed by an unanchored <code>models/</code> rule.</td></tr>
-    <tr><td>Model inference on real weights</td><td><span class="tag none">not run</span> requires the 2.5 GB download — this is what <code>smoke_test.py</code> is for</td></tr>
+    <tr><td>Model inference on real weights</td><td><span class="tag done">pass</span> smoke test on the server: <code>GlmOcrForConditionalGeneration</code>, 1,107.4M params, float32/cpu, 8 threads. Read a generated invoice correctly, including Indian digit grouping (1,55,000)</td></tr>
+    <tr><td>End-to-end over the public internet</td><td><span class="tag done">pass</span> a real invoice PDF via <code>POST /v1/ocr</code> from a browser: vendor, both dates, invoice number, line items, total and ACH details all correct</td></tr>
+    <tr><td>Service survives a reboot</td><td><span class="tag todo">untested</span> registered <code>Automatic</code> and verified <code>Running</code>, but no deliberate reboot test yet</td></tr>
   </tbody>
 </table>
 </div>
@@ -359,46 +371,85 @@
 <table>
   <thead><tr><th>Item</th><th>Status</th><th>Notes</th></tr></thead>
   <tbody>
-    <tr><td>Application code</td><td><span class="tag done">done</span></td><td>45 files, 2,568 lines</td></tr>
-    <tr><td>Tests and lint</td><td><span class="tag done">done</span></td><td>48 passing, ruff clean</td></tr>
-    <tr><td>Documentation</td><td><span class="tag done">done</span></td><td>README, DEPLOYMENT.md, this report</td></tr>
-    <tr><td>Pushed to GitHub</td><td><span class="tag todo">incomplete</span></td><td><code>aa04e5d</code> is on <code>origin/main</code>, but it is <strong>missing <code>app/models/</code></strong> — a follow-up commit is required before the repo can be cloned and run. See <a href="#corrections">corrections</a>.</td></tr>
-    <tr><td>Local Python 3.11</td><td><span class="tag todo">to do</span></td><td>This machine has only 3.14. Not blocking, but local versions will not mirror the server until installed.</td></tr>
-    <tr><td>Dependencies installed</td><td><span class="tag none">not done</span></td><td>No project venv exists on either machine</td></tr>
-    <tr><td>Model weights</td><td><span class="tag none">not done</span></td><td><code>D:\AI</code> does not exist. Zero bytes downloaded.</td></tr>
-    <tr><td>Server deployment</td><td><span class="tag none">not done</span></td><td>Not yet cloned on the server</td></tr>
-    <tr><td>Windows service</td><td><span class="tag none">not done</span></td><td>Needs <code>nssm.exe</code> on PATH</td></tr>
-    <tr><td>Measured performance</td><td><span class="tag none">unknown</span></td><td>No tokens/second figure exists yet for that Xeon</td></tr>
+    <tr><td>Application code</td><td><span class="tag done">done</span></td><td>52 files, 4,471 lines</td></tr>
+    <tr><td>Tests and lint</td><td><span class="tag done">done</span></td><td>89 passing, ruff clean</td></tr>
+    <tr><td>Documentation</td><td><span class="tag done">done</span></td><td>README, DEPLOYMENT.md, API-GUIDE.txt (836 lines, for API consumers), this report</td></tr>
+    <tr><td>Pushed to GitHub</td><td><span class="tag done">done</span></td><td><code>automate-avaali/GLM-OCR</code>, authored as <code>suhasumesh</code></td></tr>
+    <tr><td>Dependencies installed</td><td><span class="tag done">done</span></td><td>Server: Python 3.11.9, torch 2.13.0+cpu, transformers 5.14.1, 8 threads</td></tr>
+    <tr><td>Model weights</td><td><span class="tag done">done</span></td><td>2.5 GB at <code>D:\AI\Models\GLM-OCR</code>, downloaded in 78 s</td></tr>
+    <tr><td>Windows service</td><td><span class="tag done">done</span></td><td>NSSM, <code>Running</code> / <code>Automatic</code>, restart-on-crash, log rotation</td></tr>
+    <tr><td>Reachable from the internet</td><td><span class="tag done">done</span></td><td>Port 8081 open; verified externally that the model is loaded and auth enforced</td></tr>
+    <tr><td>Measured performance</td><td><span class="tag done">known</span></td><td><strong>193.7 s per 1700&times;2200 page</strong> (4,828 prompt + 115 completion tokens). Smaller synthetic page: 25.4 s.</td></tr>
+    <tr><td>Reboot test</td><td><span class="tag todo">to do</span></td><td>The only outstanding proof that auto-start genuinely works unattended</td></tr>
+    <tr><td>Elastic IP</td><td><span class="tag none">not done</span></td><td><strong>The public IP already changed once</strong> (3.6.87.90 → 13.207.58.25) when the instance was stopped and started, breaking every URL. Allocate an Elastic IP before the team integrates.</td></tr>
+    <tr><td>TLS</td><td><span class="tag none">not done</span></td><td>Plain HTTP on a public IP: the API key and every document cross the internet in cleartext. Browsers also fight it — Chrome auto-upgrades to HTTPS and fails.</td></tr>
+    <tr><td>Latency tuning</td><td><span class="tag todo">to do</span></td><td><code>MAX_IMAGE_SIDE=1600</code> and <code>PDF_RENDER_DPI=150</code> should roughly halve 193 s. Needs an accuracy comparison first.</td></tr>
+    <tr><td>Local Python 3.11</td><td><span class="tag todo">optional</span></td><td>The dev machine has only 3.14, so local dependency versions will not mirror the server</td></tr>
   </tbody>
 </table>
 </div>
 
 <h2 id="next">8. Next steps, in order</h2>
 
-<p>On the Windows Server. Stop at whichever step fails rather than continuing — each one proves the previous one worked.</p>
+<p>Deployment is complete and serving. What remains is hardening and tuning.</p>
 
-<pre><code>cd D:\
-git clone https://github.com/automate-avaali/GLM-OCR.git
-cd D:\GLM-OCR
-
-.\scripts\install.ps1                                  # 5-10 min, torch is the bulk
-notepad .env                                            # GLMOCR_MODEL_PATH + GLMOCR_API_KEYS
-.\venv\Scripts\python.exe scripts\download_model.py     # the 2.5 GB, resumable
-.\venv\Scripts\python.exe scripts\smoke_test.py         # the step that matters
-.\scripts\run_api.ps1                                   # then curl localhost:8081/health</code></pre>
-
-<p>Then, from an elevated prompt with <a href="https://nssm.cc/download">NSSM</a> on PATH:</p>
-
-<pre><code>.\scripts\install_service.ps1 -OpenFirewall</code></pre>
-
-<div class="callout">
-  <strong><code>smoke_test.py</code> is the meaningful checkpoint</strong>
-  <p>Everything before it is plumbing. That step loads the weights and OCRs a page with no HTTP involved, printing parameter count, resolved dtype, thread count and tokens/second. It produces the first real measurement of GLM-OCR's speed on this hardware, and it isolates model problems from API problems. If tuning is needed afterwards, <code>GLMOCR_MAX_IMAGE_SIDE</code> and <code>GLMOCR_PDF_RENDER_DPI</code> are the two settings that actually move CPU latency.</p>
+<div class="table-scroll">
+<table>
+  <thead><tr><th>#</th><th>Task</th><th>Why it matters</th></tr></thead>
+  <tbody>
+    <tr>
+      <td><strong>1</strong></td>
+      <td><strong>Allocate an Elastic IP</strong><br>EC2 → Elastic IPs → Allocate → Associate</td>
+      <td>A default EC2 public address is released on every stop/start. It has already changed once, breaking every URL. Free while attached to a running instance. Do this before the team integrates, or you will be reissuing endpoints.</td>
+    </tr>
+    <tr>
+      <td><strong>2</strong></td>
+      <td><strong>Reboot test</strong><br><code>Restart-Computer</code>, then check <code>Get-Service</code> and <code>/health/ready</code> without touching anything</td>
+      <td>The only real proof that unattended auto-start works. Better discovered deliberately than during an unplanned reboot.</td>
+    </tr>
+    <tr>
+      <td><strong>3</strong></td>
+      <td><strong>Tune latency</strong><br><code>GLMOCR_MAX_IMAGE_SIDE=1600</code>, <code>GLMOCR_PDF_RENDER_DPI=150</code>, then <code>Restart-Service</code></td>
+      <td>The measured page was 1700&times;2200 — under the 3072 cap, so no downscaling occurred. Roughly halving the pixels should roughly halve 193 s. <strong>Compare accuracy on the same document first</strong>; smaller images lose fine print.</td>
+    </tr>
+    <tr>
+      <td><strong>4</strong></td>
+      <td><strong>TLS</strong><br>VPN/VPC peering, an ALB with an ACM certificate, or Caddy as a local reverse proxy</td>
+      <td>The API key and every document currently cross the public internet in cleartext. Browsers also actively resist plain HTTP. Needs a DNS name, which is a good idea regardless.</td>
+    </tr>
+    <tr>
+      <td><strong>5</strong></td>
+      <td><strong>Decide the integration pattern with the team</strong></td>
+      <td>At three minutes a page this cannot back a synchronous UI call. Settle on queued jobs <em>before</em> anyone builds against it.</td>
+    </tr>
+  </tbody>
+</table>
 </div>
+
+<div class="callout warn">
+  <strong>Tell the team three things</strong>
+  <p><strong>Timeouts of 900 seconds, not 30.</strong> A default client timeout fails on nearly every real request, and this is the most common integration mistake.</p>
+  <p><strong>Requests queue; they do not parallelise.</strong> One inference uses every core, so a parallel fan-out makes each call slower rather than the batch faster.</p>
+  <p><strong>Check <code>truncated</code>, and handle <code>data: null</code> on extract.</strong> Ignoring the first silently loses text; ignoring the second crashes on a response that is legitimately a 200.</p>
+</div>
+
+<p>Everything above is covered in consumer-facing detail in <code>docs/API-GUIDE.txt</code> — 18 sections including every error code with its literal message, working examples in five languages, and a 40-item test checklist.</p>
 
 <h2 id="tuning">9. Performance levers</h2>
 
-<p>One inference already uses every core, so parallelism is not a lever — input size and token count are.</p>
+<p>One inference already uses every core, so parallelism is not a lever — input size and token count are. Two real measurements, both float32 on 8 threads:</p>
+
+<div class="table-scroll">
+<table>
+  <thead><tr><th>Input</th><th class="num">Prompt tokens</th><th class="num">Output tokens</th><th class="num">Seconds</th></tr></thead>
+  <tbody>
+    <tr><td>Generated test page, 1000&times;620</td><td class="num">804</td><td class="num">91</td><td class="num">25.4</td></tr>
+    <tr><td>Real invoice page, 1700&times;2200</td><td class="num">4,828</td><td class="num">115</td><td class="num">193.7</td></tr>
+  </tbody>
+</table>
+</div>
+
+<p>Six times the vision tokens for roughly eight times the time, while output tokens barely changed. The cost is dominated by <strong>processing the image, not generating the text</strong> — which is why image dimensions are the lever that matters and why a page of dense prose costs little more than a sparse one of the same size.</p>
 
 <div class="table-scroll">
 <table>
@@ -422,16 +473,35 @@ notepad .env                                            # GLMOCR_MODEL_PATH + GL
   <li><strong>transformers install method.</strong> The original plan called for installing transformers from git source. Checking PyPI showed 5.14.1 available, so a pinned range works and reproducibility improves.</li>
   <li><strong>Duplicate access logging.</strong> Found by booting the service, fixed, re-verified.</li>
   <li><strong>Commit author.</strong> "Add to automate@avaali account" was initially read as commit attribution rather than repository location, so the first commit went out as <code>Avaali Automation</code>. Corrected by amending to <code>suhasumesh</code> — tree hashes verified identical before the rewrite, confirming no content changed.</li>
-  <li><strong>An unanchored <code>.gitignore</code> rule hid source code.</strong> The weights section contained a bare <code>models/</code> pattern, intended to exclude a top-level weights folder. Git matches such a pattern at <em>any</em> depth, so it silently excluded <code>app/models/</code> — containing <code>loader.py</code>, the module that loads the weights. The first commit therefore went to GitHub without it, and a fresh clone would have failed on import. Local tests never caught this, because the files exist on disk and only git could not see them. Fixed by anchoring the pattern to the repository root as <code>/models/</code>, and the virtual-environment patterns were anchored for the same reason. Verified afterwards that <code>app/models/</code> is visible to git while <code>venv/</code> remains excluded. <strong>The fix needs to be committed and pushed.</strong></li>
+  <li><strong>An unanchored <code>.gitignore</code> rule hid source code.</strong> The weights section contained a bare <code>models/</code> pattern, intended to exclude a top-level weights folder. Git matches such a pattern at <em>any</em> depth, so it silently excluded <code>app/models/</code> — containing <code>loader.py</code>, the module that loads the weights. The first commit therefore went to GitHub without it, and a fresh clone would have failed on import. Local tests never caught this, because the files exist on disk and only git could not see them. Fixed by anchoring the pattern to the repository root as <code>/models/</code>; the virtual-environment patterns were anchored for the same reason.</li>
+
+  <li><strong>An em dash broke every PowerShell script on the server.</strong> Windows PowerShell 5.1 — the version that ships with Windows Server — decodes <code>.ps1</code> files as Windows-1252 unless they carry a UTF-8 BOM. In UTF-8 an em dash is the bytes <code>E2 80 94</code>, and byte <code>0x94</code> decodes to <code>&rdquo;</code>, a curly quote that PowerShell accepts as a <em>closing double quote</em>. A string therefore ended early and the parse errors cascaded 20 lines further down, pointing at innocent code. The <code>.gitattributes</code> handled line endings; encoding is a separate axis that was overlooked. Fixed by keeping these files pure ASCII, with a test that asserts it and reports the offending line, plus a <code>[Parser]::ParseFile</code> check that should have been run from the start.</li>
+
+  <li><strong>The firewall rule was created for the wrong profile.</strong> <code>install_service.ps1</code> used <code>-Profile Domain, Private</code>. A cloud VM is not domain-joined, so Windows classifies its network as <em>Public</em> — the rule was created, reported as enabled, and never applied. Packets were dropped silently, which is indistinguishable from a missing cloud firewall rule. The diagnosis came from noticing RDP on 3389 worked through the same security group while 8081 timed out, and that a <em>timeout</em> rather than <em>connection refused</em> means a packet filter rather than a closed port. Fixed to <code>-Profile Any</code>, and the script now re-asserts the profile on an existing rule (the old version skipped creation if the name existed, so re-running could never have repaired it) and prints the detected network category.</li>
+
+  <li><strong>Error responses reported <code>request_id: "-"</code>.</strong> All three exception handlers read the <em>inbound</em> <code>X-Request-ID</code> header instead of the id the middleware generates, so any client that did not send one got a placeholder in the body while the response header and the log held the real value. That defeated the documented troubleshooting flow — "quote the request_id" — in exactly the cases where it is needed. Fixed to use the context variable, verified across 401/403/404/422 that body, header and log line agree.</li>
+
+  <li><strong>The 422 handler crashed on its own errors.</strong> When a pydantic <code>field_validator</code> raises <code>ValueError</code>, pydantic puts the raw exception object into the error's <code>ctx</code>. Serialising that fails with "Object of type ValueError is not JSON serializable" <em>inside the error handler</em>, so a clean 422 became a 500. Found by testing an empty schema on <code>/v1/extract/base64</code> while writing test cases. Fixed by stringifying <code>ctx</code> and guarding raw upload bytes in <code>input</code>.</li>
+
+  <li><strong><code>max_new_tokens</code> was unbounded on the multipart endpoints</strong> while the base64 ones enforced 16&ndash;32768 through pydantic. An authenticated caller could request a million tokens and occupy a core until the 900-second deadline fired — more significant once the port was opened to the internet. Now consistent across both request styles, verified at 0/15/16/4096/32768/32769/100000.</li>
+
+  <li><strong>An empty schema was accepted on one endpoint and rejected on the other.</strong> <code>{}</code> passed on <code>/v1/extract</code> (a raw form string) but failed pydantic validation on <code>/v1/extract/base64</code>. The check now lives in <code>build_prompt</code> so both paths reject it.</li>
+
+  <li><strong>PDF pages were all rendered before any OCR began.</strong> At roughly 11&nbsp;MB per decoded A4 page, a 50-page document held ~580&nbsp;MB on top of the 3.6&nbsp;GB of weights. Rewritten so validation, rendering and inference interleave one page at a time.</li>
+
+  <li><strong>Hardcoding the server IP in the API guide.</strong> Short-sighted given a non-Elastic EC2 address, which duly changed within a day and invalidated every URL in the document.</li>
 </ul>
 
 <div class="callout warn">
-  <strong>Lesson worth keeping</strong>
-  <p>"The tests pass" and "the repository is complete" are different claims. A passing suite says nothing about what git is tracking. Worth auditing <code>git status --ignored</code> for source files after writing any new <code>.gitignore</code>, and worth preferring root-anchored patterns (<code>/models/</code>) over bare directory names.</p>
+  <strong>Three lessons worth keeping</strong>
+  <p><strong>A passing test suite is not a working deployment.</strong> The suite was green while the repository was missing a module, every PowerShell script failed to parse, and the firewall rule did nothing. None of those are things a Python test can see.</p>
+  <p><strong>Verify at the boundary you actually ship.</strong> Booting the service found the duplicate access logging; parsing the scripts found the encoding bug; testing error paths found the 422 crash. Each was invisible one layer up.</p>
+  <p><strong>Read the error's shape, not just its text.</strong> "Timed out" versus "connection refused" localised the firewall problem immediately: one means a packet filter is dropping traffic, the other means nothing is listening.</p>
 </div>
 
 <footer>
-  <p>GLM-OCR Service build report — 30 July 2026. Model weights are MIT licensed. Companion documents: <code>README.md</code> for API and configuration, <code>docs/DEPLOYMENT.md</code> for the server procedure and troubleshooting.</p>
+  <p>GLM-OCR Service build report — v1.1.0, 31 July 2026. Model weights are MIT licensed.</p>
+  <p>Companion documents: <code>docs/API-GUIDE.txt</code> for API consumers (endpoints, every error code, examples, test checklist), <code>docs/DEPLOYMENT.md</code> for the server procedure and troubleshooting, <code>README.md</code> for configuration reference.</p>
 </footer>
 
 </div>

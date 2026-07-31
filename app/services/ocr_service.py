@@ -13,7 +13,6 @@ import asyncio
 import json
 import tempfile
 import time
-from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -95,6 +94,13 @@ def build_prompt(
                 raise OcrError(f"schema is not valid JSON: {exc.msg}") from exc
         if not isinstance(schema, dict):
             raise OcrError("schema must be a JSON object, e.g. {\"invoice_no\": \"\"}.")
+        # The base64 endpoint rejects {} via a pydantic validator; the form
+        # endpoint passes a raw string, so the same check has to live here or an
+        # empty schema would be silently accepted and produce nothing useful.
+        if not schema:
+            raise OcrError(
+                "schema must contain at least one field, e.g. {\"invoice_no\": \"\"}."
+            )
         rendered = json.dumps(schema, indent=4, ensure_ascii=False)
         return f"{instruction or EXTRACTION_INSTRUCTION}\n{rendered}"
 
@@ -292,23 +298,10 @@ async def arun_ocr(
         )
 
 
-async def arun_ocr_many(
-    images: Iterable[Image.Image],
-    prompt: str,
-    *,
-    max_new_tokens: int | None = None,
-    settings: Settings | None = None,
-) -> list[OcrResult]:
-    """OCR several images one after another.
-
-    Deliberately sequential: batching on CPU multiplies peak memory without
-    buying throughput, because a single pass already uses every core.
-    """
-    results: list[OcrResult] = []
-    for image in images:
-        results.append(
-            await arun_ocr(
-                image, prompt, max_new_tokens=max_new_tokens, settings=settings
-            )
-        )
-    return results
+# A batch helper used to live here. It took a list of images, which forced the
+# caller to materialise every PDF page up front - the memory problem this design
+# now avoids. The API layer interleaves rendering and inference instead, one page
+# at a time, so callers loop over `arun_ocr` themselves.
+#
+# Inference stays sequential either way: batching on CPU multiplies peak memory
+# without buying throughput, because one pass already uses every core.

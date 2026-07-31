@@ -51,6 +51,10 @@ class OcrResponse(BaseModel):
 class ExtractResponse(BaseModel):
     request_id: str
     filename: str | None = None
+    page: int = Field(
+        default=1,
+        description="Which page the fields came from. Always 1 for images.",
+    )
     data: dict[str, Any] | None = Field(
         default=None, description="Parsed JSON, or null if the model's output "
         "could not be parsed — inspect raw_text in that case."
